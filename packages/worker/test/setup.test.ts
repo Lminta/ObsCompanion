@@ -10,10 +10,12 @@ import {
   isProotAutostartEnabled,
 } from "../src/setup/system.ts";
 import {
+  OmalauncherFolderBridge,
   archiveProcessedOmalauncherShare,
   listPendingOmalauncherShares,
   parseOmalauncherFolders,
 } from "../src/sync/omalauncher.ts";
+import { NodeVaultFS } from "../src/node-adapters.ts";
 import { parseRcloneAuthorizeToken } from "../src/sync/rclone.ts";
 
 describe("@obs-companion/worker Linux auto-setup", () => {
@@ -163,5 +165,55 @@ describe("@obs-companion/worker Linux auto-setup", () => {
     assert.equal(await isProotAutostartEnabled(fakeHome), false);
     const bashrcDisabled = await fs.readFile(path.join(fakeHome, ".bashrc"), "utf8");
     assert.equal(bashrcDisabled.trim(), "export FOO=bar");
+  });
+
+  it("creates missing nested Android subdirectories when pushing plugin via omalauncher put", async () => {
+    const androidRoot = path.join(tmpDir, "android-storage");
+    const androidVault = path.join(androidRoot, "lminta's mind");
+    await fs.mkdir(path.join(androidVault, ".obsidian"), { recursive: true });
+
+    // Fake `omalauncher` CLI that fails on non-existent destination dirs (matching real behavior)
+    // and copies files/directories recursively into existing destinations.
+    const fakeBin = path.join(tmpDir, "fake-omalauncher.sh");
+    await fs.writeFile(
+      fakeBin,
+      `#!/usr/bin/env bash
+set -euo pipefail
+CMD="$1"; shift
+if [ "$CMD" = "put" ]; then
+  SRC="$1"
+  DEST="${androidRoot}/$2"
+  if [ ! -d "$DEST" ]; then
+    echo "omalauncher: no $2" >&2
+    exit 1
+  fi
+  cp -r "$SRC" "$DEST/"
+  exit 0
+fi
+exit 1
+`,
+      { mode: 0o755 },
+    );
+
+    const bridge = new OmalauncherFolderBridge({
+      config: { binary: fakeBin, androidVaultFolder: "lminta's mind" },
+      vaultFs: new NodeVaultFS(fakeVault),
+    });
+
+    await bridge.pushPluginToAndroid(
+      path.join(fakeVault, ".obsidian/plugins/obs-companion"),
+      path.join(fakeVault, ".obsidian/community-plugins.json"),
+    );
+
+    const pushedManifest = await fs.readFile(
+      path.join(androidVault, ".obsidian/plugins/obs-companion/manifest.json"),
+      "utf8",
+    );
+    assert.match(pushedManifest, /obs-companion/);
+    const pushedCommunity = await fs.readFile(
+      path.join(androidVault, ".obsidian/community-plugins.json"),
+      "utf8",
+    );
+    assert.match(pushedCommunity, /obs-companion/);
   });
 });

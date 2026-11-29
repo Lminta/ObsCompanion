@@ -311,6 +311,54 @@ export class OmalauncherFolderBridge {
   }
 
   /**
+   * Pushes a single file to `<androidFolder>/<relPath>`, automatically staging and pushing
+   * missing parent directories when `omalauncher put` reports a missing target path.
+   */
+  private async putFileWithAutoParents(absFile: string, relPath: string): Promise<void> {
+    const norm = normalizeVaultPath(relPath);
+    const parentDir = dirnameVaultPath(norm);
+    const directDest = parentDir ? `${this.androidFolder}/${parentDir}` : this.androidFolder;
+
+    const directRes = await runCmd(this.binary, ["put", absFile, directDest], 60_000);
+    if (directRes.code === 0) return;
+
+    const errText = (directRes.stderr || directRes.stdout).trim();
+    if (!parentDir) {
+      throw new Error(`omalauncher put failed for ${norm}: ${errText}`);
+    }
+
+    // Walk up parent segments until we find an existing ancestor folder on Android,
+    // staging only the missing subtree so sibling files on Android are untouched.
+    const segments = parentDir.split("/");
+    const fileName = path.basename(norm);
+    let lastError = errText;
+
+    for (let depth = segments.length - 1; depth >= 0; depth--) {
+      const existingPrefix = segments.slice(0, depth).join("/");
+      const missingSubtree = segments.slice(depth); // non-empty
+      const targetDest = existingPrefix
+        ? `${this.androidFolder}/${existingPrefix}`
+        : this.androidFolder;
+
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "obs-omalauncher-put-"));
+      try {
+        const stagedDir = path.join(tmpDir, ...missingSubtree);
+        await fs.mkdir(stagedDir, { recursive: true });
+        await fs.copyFile(absFile, path.join(stagedDir, fileName));
+
+        const topToPush = path.join(tmpDir, missingSubtree[0]);
+        const res = await runCmd(this.binary, ["put", topToPush, targetDest], 60_000);
+        if (res.code === 0) return;
+        lastError = (res.stderr || res.stdout).trim();
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+
+    throw new Error(`omalauncher put failed for ${norm}: ${lastError}`);
+  }
+
+  /**
    * Pushes only newly created or modified files from the Linux vault workspace back
    * to the permitted Android Obsidian folder via `omalauncher put`.
    */
@@ -335,19 +383,15 @@ export class OmalauncherFolderBridge {
       if (state.files[relPath] === hash) continue;
 
       const absPath = this.vaultFs.resolvePath(relPath);
-      const parentDir = dirnameVaultPath(relPath);
-      const targetDest = parentDir ? `${this.androidFolder}/${parentDir}` : this.androidFolder;
-
-      const res = await runCmd(this.binary, ["put", absPath, targetDest], 60_000);
-      if (res.code !== 0) {
-        const msg = `omalauncher put failed for ${relPath}: ${res.stderr.trim() || res.stdout.trim()}`;
+      try {
+        await this.putFileWithAutoParents(absPath, relPath);
+        state.files[relPath] = hash;
+        report.pushedToAndroid.push(relPath);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
         report.errors.push(msg);
         this.log(msg);
-        continue;
       }
-
-      state.files[relPath] = hash;
-      report.pushedToAndroid.push(relPath);
     }
 
     await this.saveState(state);
@@ -356,27 +400,15 @@ export class OmalauncherFolderBridge {
 
   /**
    * Pushes the Obsidian plugin files (`manifest.json`, `main.js`, `styles.css`, `data.json`,
-   * `community-plugins.json`) directly into the Android Obsidian vault via `omalauncher put`.
+   * `community-plugins.json`) directly into the Android Obsidian vault via `omalauncher put`,
+   * automatically creating `.obsidian/plugins/obs-companion` when missing.
    */
   async pushPluginToAndroid(localPluginDir: string, communityPluginsPath: string): Promise<void> {
-    const pluginDest = `${this.androidFolder}/.obsidian/plugins/obs-companion`;
     for (const fileName of ["manifest.json", "main.js", "styles.css", "data.json"]) {
       const abs = path.join(localPluginDir, fileName);
-      const res = await runCmd(this.binary, ["put", abs, pluginDest], 60_000);
-      if (res.code !== 0) {
-        throw new Error(`omalauncher put failed for ${fileName}: ${res.stderr.trim() || res.stdout.trim()}`);
-      }
+      await this.putFileWithAutoParents(abs, `.obsidian/plugins/obs-companion/${fileName}`);
     }
-    const resCp = await runCmd(
-      this.binary,
-      ["put", communityPluginsPath, `${this.androidFolder}/.obsidian`],
-      60_000,
-    );
-    if (resCp.code !== 0) {
-      throw new Error(
-        `omalauncher put failed for community-plugins.json: ${resCp.stderr.trim() || resCp.stdout.trim()}`,
-      );
-    }
+    await this.putFileWithAutoParents(communityPluginsPath, ".obsidian/community-plugins.json");
   }
 }
 

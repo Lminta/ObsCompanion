@@ -97,6 +97,7 @@ export function renderSetupHtml(): string {
     }
     .badge.ok { color: var(--ok); border-color: rgba(34,197,94,.4); }
     .badge.warn { color: var(--warn); border-color: rgba(245,158,11,.4); }
+    .badge.err { color: var(--err); border-color: rgba(239,68,68,.5); }
     .row {
       display: flex;
       gap: 8px;
@@ -391,11 +392,11 @@ export function renderSetupHtml(): string {
     <!-- Result -->
     <section id="resultCard" class="card hidden">
       <div class="card-header">
-        <h2 class="card-title">All Set!</h2>
-        <span class="badge ok">Configured ✓</span>
+        <h2 id="resultTitle" class="card-title">All Set!</h2>
+        <span id="resultBadge" class="badge ok">Configured ✓</span>
       </div>
       <ul id="resultSteps" class="steps"></ul>
-      <p class="hint" style="margin:0;">
+      <p id="resultHint" class="hint" style="margin:0;">
         Restart Obsidian (if it is currently open) — the <b>ObsCompanion</b> plugin is already enabled and configured.
       </p>
       <div id="androidExportRow" class="row hidden">
@@ -817,6 +818,14 @@ export function renderSetupHtml(): string {
             '<span><b>' + step.label + ':</b> ' + step.detail + '</span>';
           ul.appendChild(li);
         }
+
+        const allOk = Boolean(data.ok) && data.steps.every((s) => s.ok);
+        $("resultTitle").textContent = allOk ? "All Set!" : "Setup Completed with Errors";
+        $("resultBadge").textContent = allOk ? "Configured ✓" : "Failed ✕";
+        $("resultBadge").className = "badge " + (allOk ? "ok" : "err");
+        $("resultHint").innerHTML = allOk
+          ? "Restart Obsidian (if it is currently open) — the <b>ObsCompanion</b> plugin is already enabled and configured."
+          : "Fix the failed step(s) above and click <b>Install &amp; Configure Everything</b> again.";
         $("resultCard").classList.remove("hidden");
 
         if (data.androidExportJson) {
