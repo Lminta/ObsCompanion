@@ -1,0 +1,10 @@
+node_modules/
+dist/
+build/
+packages/plugin/main.js
+packages/plugin/main.js.map
+*.log
+.DS_Store
+.env
+.env.local
+.obs-companion/

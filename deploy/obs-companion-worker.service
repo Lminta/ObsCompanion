@@ -1,0 +1,13 @@
+[Unit]
+Description=ObsCompanion AI Secretary & Google Drive Sync Worker
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env node /path/to/ObsCompanion/packages/worker/dist/cli.js start
+Restart=on-failure
+RestartSec=5
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=default.target

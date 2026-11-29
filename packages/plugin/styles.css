@@ -1,0 +1,72 @@
+.obs-companion-capture-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.obs-companion-route-badge {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  align-self: flex-start;
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  border: 1px solid var(--background-modifier-border);
+}
+
+.obs-companion-route-badge.is-online {
+  color: var(--text-success, #22c55e);
+  border-color: var(--text-success, #22c55e);
+}
+
+.obs-companion-textarea {
+  width: 100%;
+  min-height: 150px;
+  resize: vertical;
+  font-size: 15px;
+  line-height: 1.5;
+  padding: 10px;
+}
+
+.obs-companion-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.obs-companion-voice-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.obs-companion-record-btn.is-recording {
+  background-color: var(--background-modifier-error);
+  color: var(--text-on-accent);
+}
+
+.obs-companion-voice-status {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.obs-companion-clarify-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.obs-companion-clarify-option-btn {
+  text-align: left;
+  justify-content: flex-start;
+}
+
+.obs-companion-import-area {
+  width: 100%;
+  min-height: 100px;
+  font-family: var(--font-monospace);
+  font-size: 12px;
+}

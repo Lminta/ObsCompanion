@@ -1,0 +1,156 @@
+export type AgentId = "antigravity" | "claude" | "codex";
+
+export interface AgentCapabilities {
+  /** Whether the agent can natively ingest raw audio files in headless mode. */
+  audio: boolean;
+  /** Whether the agent supports structured file read/write tools inside the vault. */
+  vaultTools: boolean;
+}
+
+export interface AgentDescriptor {
+  id: AgentId;
+  displayName: string;
+  capabilities: AgentCapabilities;
+  available: boolean;
+  reason?: string;
+}
+
+export interface AudioAttachment {
+  /** Relative path in vault (when stored in inbox) or filename. */
+  fileName: string;
+  mimeType: string;
+  /** Base64-encoded audio data for direct HTTP transfer to local worker. */
+  base64?: string;
+  /** Relative path inside vault if already persisted on disk. */
+  vaultPath?: string;
+}
+
+export interface CaptureRequest {
+  id: string;
+  createdAt: string;
+  source: "text" | "voice";
+  /** Text input from the user (optional when source is "voice"). */
+  text?: string;
+  /** Optional audio payload (only accepted when active agent has capabilities.audio === true). */
+  audio?: AudioAttachment;
+  /** Preferred agent override; falls back to worker default. */
+  agent?: AgentId;
+  /** Optional clarification answer when continuing a previous needs_clarification turn. */
+  clarificationAnswer?: string;
+  /** Device identifier for audit trail and conflict attribution. */
+  deviceId: string;
+}
+
+export type AgentOutcome =
+  | {
+      status: "done";
+      summary: string;
+      createdFiles: string[];
+      modifiedFiles: string[];
+      tagsUsed?: string[];
+      linkedNotes?: string[];
+    }
+  | {
+      status: "needs_clarification";
+      question: string;
+      options?: string[];
+      context?: string;
+      draftPath?: string;
+    }
+  | {
+      status: "error";
+      message: string;
+    };
+
+export interface MergeRequest {
+  id: string;
+  /** Relative path of the conflicted Markdown file inside the vault. */
+  filePath: string;
+  /** Last synced common ancestor content, if available. */
+  baseContent?: string;
+  /** Local version content. */
+  localContent: string;
+  /** Remote version content from cloud storage. */
+  remoteContent: string;
+  /** Preferred agent override. */
+  agent?: AgentId;
+  /** Optional clarification answer if retrying after needs_clarification. */
+  clarificationAnswer?: string;
+}
+
+export type MergeOutcome =
+  | {
+      status: "merged";
+      mergedContent: string;
+      summary: string;
+    }
+  | {
+      status: "needs_clarification";
+      question: string;
+      options?: string[];
+      context?: string;
+    }
+  | {
+      status: "error";
+      message: string;
+    };
+
+/** Stored inside `.obs-companion/inbox/<id>.json` when local worker is unreachable. */
+export interface InboxItem {
+  version: 1;
+  id: string;
+  createdAt: string;
+  deviceId: string;
+  source: "text" | "voice";
+  text?: string;
+  /** Relative vault path to the audio blob inside `.obs-companion/inbox/`. */
+  audioVaultPath?: string;
+  audioMimeType?: string;
+  preferredAgent?: AgentId;
+}
+
+/** Stored inside `.obs-companion/conflicts/<id>.json` when conflict occurs without local worker. */
+export interface DeferredConflictPackage {
+  version: 1;
+  id: string;
+  createdAt: string;
+  deviceId: string;
+  filePath: string;
+  baseContent?: string;
+  localContent: string;
+  remoteContent: string;
+  localBackupPath: string;
+  remoteBackupPath: string;
+}
+
+export interface WorkerHealthResponse {
+  ok: true;
+  version: string;
+  activeAgent: AgentId;
+  agents: AgentDescriptor[];
+  vaultPath: string;
+  syncEnabled: boolean;
+}
+
+export interface GoogleDriveCredentials {
+  clientId: string;
+  clientSecret?: string;
+  refreshToken: string;
+  accessToken?: string;
+  accessTokenExpiresAt?: number;
+  /** Root folder name in Google Drive (e.g. "ObsCompanion"). */
+  rootFolderName: string;
+  /** Vault subfolder name inside rootFolderName. */
+  vaultFolderName: string;
+  /** Cached Drive folder ID for the vault folder. */
+  vaultFolderId?: string;
+}
+
+export const OBS_COMPANION_DIR = ".obs-companion";
+export const INBOX_DIR = `${OBS_COMPANION_DIR}/inbox`;
+export const CONFLICTS_DIR = `${OBS_COMPANION_DIR}/conflicts`;
+export const BACKUPS_DIR = `${OBS_COMPANION_DIR}/backups`;
+export const BASE_CACHE_DIR = `${OBS_COMPANION_DIR}/base-cache`;
+export const NEEDS_REVIEW_DIR = "_needs_review";
+export const SYNC_STATE_PATH = `${OBS_COMPANION_DIR}/sync-state.json`;
+export const SECRETARY_RULES_FILE = "SECRETARY.md";

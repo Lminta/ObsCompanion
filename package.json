@@ -1,0 +1,23 @@
+{
+  "name": "obs-companion",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI Secretary & Google Drive Sync + 3-way AI Merge system for Obsidian (Linux & Android)",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@obs-companion/core && npm run build --workspace=@obs-companion/worker && npm run build --workspace=@obs-companion/plugin",
+    "typecheck": "npm run typecheck --workspace=@obs-companion/core && npm run typecheck --workspace=@obs-companion/worker && npm run typecheck --workspace=@obs-companion/plugin",
+    "test": "node --test packages/core/test/*.test.ts packages/worker/test/*.test.ts",
+    "dev:plugin": "npm run dev --workspace=@obs-companion/plugin",
+    "start:worker": "npm run start --workspace=@obs-companion/worker"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0",
+    "obsidian": "^1.8.0",
+    "typescript": "^5.8.0"
+  }
+}

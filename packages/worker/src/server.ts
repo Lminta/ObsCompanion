@@ -1,0 +1,112 @@
+import http from "node:http";
+import type {
+  CaptureRequest,
+  MergeRequest,
+  WorkerHealthResponse,
+} from "@obs-companion/core";
+import type { WorkerRuntime } from "./poller.ts";
+
+const WORKER_VERSION = "0.1.0";
+const MAX_BODY_BYTES = 50 * 1024 * 1024; // 50 MB for voice recordings
+
+function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  });
+  res.end(body);
+}
+
+async function readJsonBody<T>(req: http.IncomingMessage): Promise<T> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    total += buf.length;
+    if (total > MAX_BODY_BYTES) {
+      throw new Error("Request payload too large");
+    }
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8");
+  return JSON.parse(raw) as T;
+}
+
+function isAuthorized(req: http.IncomingMessage, expectedToken: string): boolean {
+  if (!expectedToken) return true;
+  const header = req.headers.authorization;
+  return header === `Bearer ${expectedToken}`;
+}
+
+export function createWorkerServer(runtime: WorkerRuntime): http.Server {
+  return http.createServer(async (req, res) => {
+    const method = req.method ?? "GET";
+    const url = new URL(req.url ?? "/", "http://localhost");
+
+    if (method === "OPTIONS") {
+      res.writeHead(204, {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Headers": "Authorization, Content-Type",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      });
+      res.end();
+      return;
+    }
+
+    try {
+      if (method === "GET" && url.pathname === "/health") {
+        const agents = await runtime.registry.listDescriptors();
+        const body: WorkerHealthResponse = {
+          ok: true,
+          version: WORKER_VERSION,
+          activeAgent: runtime.config.activeAgent,
+          agents,
+          vaultPath: runtime.config.vaultPath,
+          syncEnabled: Boolean(runtime.syncEngine),
+        };
+        sendJson(res, 200, body);
+        return;
+      }
+
+      if (!isAuthorized(req, runtime.config.authToken)) {
+        sendJson(res, 401, { error: "Unauthorized" });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/capture") {
+        const captureReq = await readJsonBody<CaptureRequest>(req);
+        const outcome = await runtime.withLock(async () => {
+          const result = await runtime.registry.processCapture(captureReq);
+          if (result.status === "done" && runtime.syncEngine) {
+            // Best-effort sync right after agent finishes
+            await runtime.syncEngine.sync().catch(() => {});
+          }
+          return result;
+        });
+        sendJson(res, 200, outcome);
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/merge") {
+        const mergeReq = await readJsonBody<MergeRequest>(req);
+        const outcome = await runtime.withLock(() => runtime.registry.processMerge(mergeReq));
+        sendJson(res, 200, outcome);
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/sync") {
+        const result = await runtime.runPollCycle();
+        sendJson(res, 200, result);
+        return;
+      }
+
+      sendJson(res, 404, { error: "Not found" });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      sendJson(res, 500, { status: "error", message });
+    }
+  });
+}

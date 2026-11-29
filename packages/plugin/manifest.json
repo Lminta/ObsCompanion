@@ -1,0 +1,9 @@
+{
+  "id": "obs-companion",
+  "name": "ObsCompanion",
+  "version": "0.1.0",
+  "minAppVersion": "1.6.0",
+  "description": "AI Secretary powered by Antigravity, Claude Code & Codex with Google Drive sync and 3-way AI merge.",
+  "author": "ObsCompanion",
+  "isDesktopOnly": false
+}

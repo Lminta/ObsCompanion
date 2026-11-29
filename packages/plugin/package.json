@@ -1,0 +1,13 @@
+{
+  "name": "@obs-companion/plugin",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "node esbuild.config.mjs production",
+    "dev": "node esbuild.config.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@obs-companion/core": "0.1.0"
+  }
+}

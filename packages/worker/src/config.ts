@@ -1,0 +1,66 @@
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { AgentId, GoogleDriveCredentials } from "@obs-companion/core";
+
+export interface WorkerAgentBinaries {
+  antigravity?: string;
+  claude?: string;
+  codex?: string;
+}
+
+export interface WorkerConfig {
+  vaultPath: string;
+  deviceId: string;
+  host: string;
+  port: number;
+  authToken: string;
+  activeAgent: AgentId;
+  agentTimeoutMs: number;
+  binaries: WorkerAgentBinaries;
+  pollIntervalSeconds: number;
+  extraIgnorePatterns: string[];
+  googleDrive?: GoogleDriveCredentials;
+}
+
+export function defaultConfigPath(): string {
+  const xdg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+  return path.join(xdg, "obs-companion", "worker.json");
+}
+
+export function createDefaultConfig(overrides: Partial<WorkerConfig> & { vaultPath: string }): WorkerConfig {
+  return {
+    vaultPath: path.resolve(overrides.vaultPath),
+    deviceId: overrides.deviceId ?? os.hostname(),
+    host: overrides.host ?? "127.0.0.1",
+    port: overrides.port ?? 27182,
+    authToken: overrides.authToken ?? crypto.randomBytes(24).toString("hex"),
+    activeAgent: overrides.activeAgent ?? "antigravity",
+    agentTimeoutMs: overrides.agentTimeoutMs ?? 300_000,
+    binaries: overrides.binaries ?? {},
+    pollIntervalSeconds: overrides.pollIntervalSeconds ?? 45,
+    extraIgnorePatterns: overrides.extraIgnorePatterns ?? [],
+    googleDrive: overrides.googleDrive,
+  };
+}
+
+export async function loadWorkerConfig(configPath = defaultConfigPath()): Promise<WorkerConfig> {
+  const raw = await fs.readFile(configPath, "utf8");
+  const parsed = JSON.parse(raw) as Partial<WorkerConfig>;
+  if (!parsed.vaultPath) {
+    throw new Error(`Invalid worker config at ${configPath}: missing "vaultPath".`);
+  }
+  return createDefaultConfig(parsed as Partial<WorkerConfig> & { vaultPath: string });
+}
+
+export async function saveWorkerConfig(
+  config: WorkerConfig,
+  configPath = defaultConfigPath(),
+): Promise<void> {
+  await fs.mkdir(path.dirname(configPath), { recursive: true });
+  await fs.writeFile(configPath, JSON.stringify(config, null, 2), {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+}

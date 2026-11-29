@@ -1,0 +1,17 @@
+{
+  "name": "@obs-companion/worker",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "obs-companion-worker": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node src/cli.ts"
+  },
+  "dependencies": {
+    "@obs-companion/core": "0.1.0"
+  }
+}
