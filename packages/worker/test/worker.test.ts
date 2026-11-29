@@ -31,13 +31,13 @@ class MockAgentAdapter implements AgentAdapter {
   lastAudioPath?: string;
   nextSecretaryOutcome: AgentOutcome = {
     status: "done",
-    summary: "Создана заметка Ideas/Test.md",
+    summary: "Created note Ideas/Test.md",
     createdFiles: ["Ideas/Test.md"],
     modifiedFiles: [],
   };
   nextMergeOutcome: MergeOutcome = {
     status: "merged",
-    summary: "Объединены правки",
+    summary: "Merged edits",
     mergedContent: "# Merged\n- [x] Both kept\n",
   };
 
@@ -59,7 +59,7 @@ class MockAgentAdapter implements AgentAdapter {
       await fs.mkdir(path.dirname(target), { recursive: true });
       await fs.writeFile(
         target,
-        "# Test\n\n> [!raw]- Исходная запись\n> Raw note\n",
+        "# Test\n\n> [!raw]- Raw input\n> Raw note\n",
         "utf8",
       );
     }
@@ -111,7 +111,7 @@ describe("@obs-companion/worker JSON extraction", () => {
     const wrapped = JSON.stringify({
       type: "result",
       result:
-        'Готово! Разложил заметку.\n```json\n{"status":"done","summary":"OK","createdFiles":["A.md"],"modifiedFiles":[]}\n```',
+        'Done! Filed the note.\n```json\n{"status":"done","summary":"OK","createdFiles":["A.md"],"modifiedFiles":[]}\n```',
     });
     const parsed = extractAgentJson<{ status: string; summary: string }>(wrapped);
     assert.equal(parsed?.status, "done");
@@ -244,7 +244,7 @@ describe("@obs-companion/worker HTTP bridge & poller", () => {
     const { item } = await inbox.enqueueCapture({
       deviceId: "android-offline",
       source: "text",
-      text: "Купить батарейки",
+      text: "Buy batteries",
     });
 
     await inbox.enqueueConflict({
@@ -270,13 +270,13 @@ describe("@obs-companion/worker HTTP bridge & poller", () => {
     // 2. Async needs_clarification creates a review note in _needs_review/
     agyMock.nextSecretaryOutcome = {
       status: "needs_clarification",
-      question: "Какой именно проект имеется в виду?",
-      options: ["ObsCompanion", "Другой"],
+      question: "Which project do you mean?",
+      options: ["ObsCompanion", "Other"],
     };
     await inbox.enqueueCapture({
       deviceId: "android-offline",
       source: "text",
-      text: "Сделай то самое",
+      text: "Do that thing",
     });
     const cycle2 = await runtime.runPollCycle();
     assert.equal(cycle2.reviewNotesCreated.length, 1);

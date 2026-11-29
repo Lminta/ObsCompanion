@@ -17,7 +17,7 @@
 
 Dump raw ideas, plans, tasks, or voice memos — and let a real AI agent organize your Obsidian vault on **autopilot**:
 
-- **Raw + Structured, Always Together**: Preserves your exact original input (or verbatim voice transcript) in a collapsed Obsidian callout (`> [!raw]- Исходная запись`) while writing a clean, structured note above it.
+- **Raw + Structured, Always Together**: Preserves your exact original input (or verbatim voice transcript) in a collapsed Obsidian callout (`> [!raw]- Raw input`) while writing a clean, structured note above it.
 - **Vault-Aware Organization**: Because it delegates to real filesystem-capable agents (`agy`, `claude`, `codex`) instead of stateless LLM API calls, the agent inspects your folders, reuses existing tags, links related notes via `[[wikilinks]]`, and appends to existing notes when appropriate.
 - **Autopilot First**: Runs unattended by default and only prompts for clarification (`needs_clarification`) in extreme edge cases where intent or a merge conflict is genuinely ambiguous.
 - **Native Voice Without Separate STT**: Voice recording appears automatically when the selected agent natively supports audio input (currently **Google Antigravity**) and hides automatically for text-only headless agents (**Claude Code**, **Codex**).

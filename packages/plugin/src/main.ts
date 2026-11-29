@@ -22,19 +22,19 @@ import {
 import { CaptureModal, type CaptureSubmitPayload } from "./ui/capture-modal.ts";
 import { ClarifyModal } from "./ui/clarify-modal.ts";
 
-const DEFAULT_SECRETARY_RULES = `# Правила ИИ-секретаря (ObsCompanion)
+const DEFAULT_SECRETARY_RULES = `# AI Secretary Rules (ObsCompanion)
 
-Опиши здесь свои предпочтения по организации vault. Агент читает этот файл перед каждой обработкой.
+Describe your vault organization preferences here. The agent reads this file before every run.
 
-## Структура папок (пример)
-- \`Projects/\` — проекты, планы и архитектура
-- \`Tasks/\` — списки дел и регулярные задачи
-- \`Ideas/\` — идеи и заметки на будущее
-- \`Daily/\` — дневниковые и быстрые записи
+## Folder Structure (Example)
+- \`Projects/\` — projects, plans, and architecture notes
+- \`Tasks/\` — to-do lists and recurring tasks
+- \`Ideas/\` — ideas and future notes
+- \`Daily/\` — daily logs and quick notes
 
-## Теги и стиль
-- Используй теги на русском в нижнем регистре (без дублирования синонимов).
-- Всегда проверяй существующие заметки и добавляй релевантные \`[[ссылки]]\`.
+## Tags & Style
+- Use concise lowercase tags and reuse existing tags to avoid duplicates.
+- Always check existing notes and insert relevant \`[[wikilinks]]\`.
 `;
 
 interface PendingPkceSession {
@@ -72,13 +72,13 @@ export default class ObsCompanionPlugin extends Plugin {
     this.addSettingTab(new ObsCompanionSettingTab(this.app, this));
 
     // Ribbon button for 1-tap capture on Linux & Android
-    this.addRibbonIcon("sparkles", "ObsCompanion: Новая запись секретарю", () => {
+    this.addRibbonIcon("sparkles", "ObsCompanion: New AI Secretary Capture", () => {
       void this.openCaptureModal();
     });
 
     this.addCommand({
       id: "capture",
-      name: "Новая запись ИИ-секретарю",
+      name: "New AI Secretary Capture",
       callback: () => {
         void this.openCaptureModal();
       },
@@ -86,7 +86,7 @@ export default class ObsCompanionPlugin extends Plugin {
 
     this.addCommand({
       id: "sync-now",
-      name: "Синхронизировать с Google Drive сейчас",
+      name: "Sync with Google Drive Now",
       callback: () => {
         void this.runSyncNow(true);
       },
@@ -94,7 +94,7 @@ export default class ObsCompanionPlugin extends Plugin {
 
     this.addCommand({
       id: "open-rules",
-      name: "Открыть / создать правила SECRETARY.md",
+      name: "Open / Create SECRETARY.md Rules",
       callback: () => {
         void this.openOrCreateSecretaryRules();
       },
@@ -111,7 +111,7 @@ export default class ObsCompanionPlugin extends Plugin {
     });
 
     this.statusBarEl = this.addStatusBarItem();
-    this.updateStatusBar("Готов");
+    this.updateStatusBar("Ready");
 
     this.restartSyncScheduler();
 
@@ -187,23 +187,23 @@ export default class ObsCompanionPlugin extends Plugin {
       state,
     });
     window.open(url);
-    new Notice("Заверши вход в Google в открывшемся браузере.");
+    new Notice("Finish signing in to Google in the opened browser window.");
   }
 
   private async finishBrowserPkceOAuth(params: Record<string, string>): Promise<void> {
     if (!this.pkceSession) {
-      new Notice("Нет активной OAuth-сессии ObsCompanion.");
+      new Notice("No active ObsCompanion OAuth session.");
       return;
     }
     const session = this.pkceSession;
     this.pkceSession = null;
 
     if (params.error) {
-      new Notice(`Ошибка Google OAuth: ${params.error}`);
+      new Notice(`Google OAuth error: ${params.error}`);
       return;
     }
     if (!params.code || params.state !== session.state) {
-      new Notice("Некорректный ответ OAuth (state или code не совпадают).");
+      new Notice("Invalid OAuth response (state or code mismatch).");
       return;
     }
 
@@ -216,7 +216,7 @@ export default class ObsCompanionPlugin extends Plugin {
         redirectUri: session.redirectUri,
       });
       if (!tokens.refreshToken) {
-        new Notice("Google не вернул refresh_token. Попробуй отозвать доступ и войти заново.");
+        new Notice("Google did not return a refresh_token. Revoke access and sign in again.");
         return;
       }
 
@@ -232,9 +232,9 @@ export default class ObsCompanionPlugin extends Plugin {
       this.settings.syncEnabled = true;
       await this.saveSettings();
       this.restartSyncScheduler();
-      new Notice("Google Drive подключён!");
+      new Notice("Google Drive connected!");
     } catch (err) {
-      new Notice(`Ошибка обмена токена: ${err instanceof Error ? err.message : String(err)}`);
+      new Notice(`Token exchange error: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -262,8 +262,8 @@ export default class ObsCompanionPlugin extends Plugin {
     const id = previousId ?? generateId("cap");
 
     if (workerOnline) {
-      this.updateStatusBar("Секретарь обрабатывает...");
-      const progressNotice = new Notice("ObsCompanion: агент разбирает запись...", 0);
+      this.updateStatusBar("Processing...");
+      const progressNotice = new Notice("ObsCompanion: agent is organizing your note...", 0);
 
       const req: CaptureRequest = {
         id,
@@ -291,10 +291,10 @@ export default class ObsCompanionPlugin extends Plugin {
         if (outcome.status === "done") {
           const filesCount = outcome.createdFiles.length + outcome.modifiedFiles.length;
           new Notice(
-            `Секретарь готов (${filesCount} файл.): ${outcome.summary}`,
+            `Secretary done (${filesCount} file${filesCount === 1 ? "" : "s"}): ${outcome.summary}`,
             6000,
           );
-          this.updateStatusBar("Готов");
+          this.updateStatusBar("Ready");
           if (this.settings.syncEnabled) {
             void this.runSyncNow(false);
           }
@@ -302,7 +302,7 @@ export default class ObsCompanionPlugin extends Plugin {
         }
 
         if (outcome.status === "needs_clarification") {
-          this.updateStatusBar("Ждёт уточнения");
+          this.updateStatusBar("Needs input");
           new ClarifyModal(this.app, {
             question: outcome.question,
             options: outcome.options,
@@ -314,9 +314,8 @@ export default class ObsCompanionPlugin extends Plugin {
           return;
         }
 
-        // Agent returned an error -> fall back to offline inbox queue if Drive sync is enabled
-        new Notice(`Ошибка локального агента: ${outcome.message}`, 7000);
-        this.updateStatusBar("Ошибка агента");
+        new Notice(`Local agent error: ${outcome.message}`, 7000);
+        this.updateStatusBar("Agent error");
       } catch (err) {
         progressNotice.hide();
         console.warn("[obs-companion] Local worker call failed, falling back to inbox:", err);
@@ -341,11 +340,11 @@ export default class ObsCompanionPlugin extends Plugin {
     });
 
     if (this.settings.syncEnabled && this.settings.googleDrive?.refreshToken) {
-      new Notice("Агент оффлайн — сохранено в очередь и отправляется на Google Drive...", 4000);
+      new Notice("Agent offline — queued and uploading to Google Drive...", 4000);
       await this.runSyncNow(false);
     } else {
       new Notice(
-        "Агент оффлайн — запись сохранена в .obs-companion/inbox/. Включи Google Drive Sync для авторазбора воркером.",
+        "Agent offline — saved to .obs-companion/inbox/. Your worker will process it on next sync.",
         6000,
       );
     }
@@ -353,16 +352,16 @@ export default class ObsCompanionPlugin extends Plugin {
 
   async runSyncNow(verbose: boolean): Promise<SyncReport | null> {
     if (this.syncInFlight) {
-      if (verbose) new Notice("Синхронизация уже выполняется.");
+      if (verbose) new Notice("Sync is already in progress.");
       return null;
     }
     if (!this.settings.googleDrive?.refreshToken) {
-      if (verbose) new Notice("Google Drive не подключён. Настрой его в параметрах ObsCompanion.");
+      if (verbose) new Notice("Direct Google Drive sync is not connected in plugin settings.");
       return null;
     }
 
     this.syncInFlight = true;
-    this.updateStatusBar("Синхронизация...");
+    this.updateStatusBar("Syncing...");
 
     try {
       const storage = new GoogleDriveProvider({
@@ -374,7 +373,6 @@ export default class ObsCompanionPlugin extends Plugin {
         },
       });
 
-      // Check if local worker is available right now to do instant AI 3-way merge
       const health = await this.bridge.checkHealth(1000);
       const mergeResolver = health
         ? (req: MergeRequest) => this.bridge.sendMerge({ ...req, agent: this.settings.activeAgent })
@@ -408,24 +406,24 @@ export default class ObsCompanionPlugin extends Plugin {
         const parts: string[] = [];
         if (report.uploaded.length) parts.push(`↑${report.uploaded.length}`);
         if (report.downloaded.length) parts.push(`↓${report.downloaded.length}`);
-        if (report.merged.length) parts.push(`AI-мерж:${report.merged.length}`);
+        if (report.merged.length) parts.push(`AI-merge:${report.merged.length}`);
         if (report.deferredConflicts.length) {
-          parts.push(`конфликты→ПК:${report.deferredConflicts.length}`);
+          parts.push(`conflicts→PC:${report.deferredConflicts.length}`);
         }
-        if (report.errors.length) parts.push(`ошибки:${report.errors.length}`);
+        if (report.errors.length) parts.push(`errors:${report.errors.length}`);
         new Notice(
-          parts.length > 0 ? `Google Drive Sync: ${parts.join(", ")}` : "Google Drive: всё актуально",
+          parts.length > 0 ? `Google Drive Sync: ${parts.join(", ")}` : "Google Drive: up to date",
           5000,
         );
       }
 
-      this.updateStatusBar("Синхр. ОК");
+      this.updateStatusBar("Synced");
       return report;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.updateStatusBar("Ошибка синка");
+      this.updateStatusBar("Sync error");
       if (verbose) {
-        new Notice(`Ошибка Google Drive Sync: ${msg}`, 7000);
+        new Notice(`Google Drive Sync error: ${msg}`, 7000);
       } else {
         console.error("[obs-companion] Sync error:", err);
       }

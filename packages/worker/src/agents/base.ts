@@ -194,7 +194,7 @@ export function parseSecretaryOutcome(res: ExecResult, agentName: string): Agent
     if (parsed.status === "done") {
       return {
         status: "done",
-        summary: String(parsed.summary ?? "Заметка обработана"),
+        summary: String(parsed.summary ?? "Note processed"),
         createdFiles: Array.isArray(parsed.createdFiles)
           ? parsed.createdFiles.map(String)
           : [],
@@ -210,7 +210,7 @@ export function parseSecretaryOutcome(res: ExecResult, agentName: string): Agent
     if (parsed.status === "needs_clarification") {
       return {
         status: "needs_clarification",
-        question: String(parsed.question ?? "Уточни, пожалуйста, куда сохранить заметку."),
+        question: String(parsed.question ?? "Please clarify where to save this note."),
         options: Array.isArray(parsed.options) ? parsed.options.map(String) : undefined,
         context: typeof parsed.context === "string" ? parsed.context : undefined,
         draftPath: typeof parsed.draftPath === "string" ? parsed.draftPath : undefined,
@@ -231,7 +231,7 @@ export function parseSecretaryOutcome(res: ExecResult, agentName: string): Agent
   // Agent succeeded (exit 0) but didn't emit strict JSON — treat as done with summary fallback
   return {
     status: "done",
-    summary: res.stdout.trim().slice(0, 300) || "Заметка обработана агентом",
+    summary: res.stdout.trim().slice(0, 300) || "Note processed by agent",
     createdFiles: [],
     modifiedFiles: [],
   };
@@ -247,13 +247,13 @@ export function parseMergeOutcome(res: ExecResult, agentName: string): MergeOutc
       return {
         status: "merged",
         mergedContent: parsed.mergedContent,
-        summary: String(parsed.summary ?? "Конфликт успешно объединён"),
+        summary: String(parsed.summary ?? "Conflict merged successfully"),
       };
     }
     if (parsed.status === "needs_clarification") {
       return {
         status: "needs_clarification",
-        question: String(parsed.question ?? "Не удалось автоматически разрешить конфликт."),
+        question: String(parsed.question ?? "Could not automatically resolve the conflict."),
         options: Array.isArray(parsed.options) ? parsed.options.map(String) : undefined,
         context: typeof parsed.context === "string" ? parsed.context : undefined,
       };

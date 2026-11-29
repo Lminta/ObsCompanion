@@ -1,10 +1,10 @@
 export function renderSetupHtml(): string {
   return `<!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ObsCompanion — Настройка</title>
+  <title>ObsCompanion — Setup</title>
   <style>
     :root {
       --bg: #11111b;
@@ -267,42 +267,42 @@ export function renderSetupHtml(): string {
         <div class="logo">✦</div>
         <div>
           <h1>ObsCompanion</h1>
-          <p class="subtitle">Настройка ИИ-секретаря и Google Drive Sync в один клик</p>
+          <p class="subtitle">One-click AI Secretary &amp; Google Drive Sync setup</p>
         </div>
       </div>
-      <span id="workerBadge" class="badge">Проверка...</span>
+      <span id="workerBadge" class="badge">Checking...</span>
     </header>
 
     <!-- 1. Vault -->
     <section class="card">
       <div class="card-header">
-        <h2 class="card-title">1. Хранилище Obsidian</h2>
-        <span class="hint">Плагин установится и включится сам</span>
+        <h2 class="card-title">1. Obsidian Vault</h2>
+        <span class="hint">Plugin is installed and enabled automatically</span>
       </div>
       <div id="vaultChips" class="chips hidden"></div>
       <div class="row">
         <input id="vaultPath" type="text" placeholder="/home/user/Documents/ObsidianVault" />
-        <button id="browseBtn" type="button">Обзор...</button>
+        <button id="browseBtn" type="button">Browse...</button>
       </div>
     </section>
 
     <!-- 1b. Omalauncher Android Bridge (shown automatically inside Omalauncher) -->
     <section id="omalauncherCard" class="card hidden">
       <div class="card-header">
-        <h2 class="card-title">Omalauncher (Android) — связь с папкой Obsidian</h2>
-        <span class="badge ok">Omalauncher найден ✓</span>
+        <h2 class="card-title">Omalauncher (Android) — Obsidian Folder Bridge</h2>
+        <span class="badge ok">Omalauncher detected ✓</span>
       </div>
       <span class="hint">
-        Выбери разрешённую папку Android (настраивается в <b>Omalauncher → Permissions → Folders</b>). Плагин установится и будет синкаться через <code>omalauncher get/put</code>.
+        Select a permitted Android folder (configured in <b>Omalauncher → Permissions → Folders</b>). The plugin is installed and synced via <code>omalauncher get/put</code>.
       </span>
       <div id="omalauncherChips" class="chips hidden"></div>
       <div class="row">
-        <input id="androidVaultFolder" type="text" placeholder="Имя папки в Omalauncher (например, ObsidianVault)" />
+        <input id="androidVaultFolder" type="text" placeholder="Permitted folder name in Omalauncher (e.g. ObsidianVault)" />
       </div>
       <div class="toggle-row">
         <div class="toggle-label">
-          <span style="font-size:14px;">Подхватывать Android Share Sheet</span>
-          <span class="hint">Автоматически разбирает заметки и ссылки из <code>~/Downloads/shared-*.txt</code></span>
+          <span style="font-size:14px;">Watch Android Share Sheet</span>
+          <span class="hint">Automatically process notes and links shared to Omalauncher (<code>~/Downloads/shared-*.txt</code>)</span>
         </div>
         <label class="switch">
           <input id="watchShareToggle" type="checkbox" checked />
@@ -314,10 +314,10 @@ export function renderSetupHtml(): string {
     <!-- 2. Agent & Startup -->
     <section class="card">
       <div class="card-header">
-        <h2 class="card-title">2. Агент и запуск воркера</h2>
+        <h2 class="card-title">2. AI Agent &amp; Worker Startup</h2>
         <div class="row">
-          <button id="startWorkerBtn" type="button" class="hidden">Запустить</button>
-          <button id="stopWorkerBtn" type="button" class="hidden">Остановить</button>
+          <button id="startWorkerBtn" type="button" class="hidden">Start</button>
+          <button id="stopWorkerBtn" type="button" class="hidden">Stop</button>
         </div>
       </div>
 
@@ -325,8 +325,8 @@ export function renderSetupHtml(): string {
 
       <div class="toggle-row">
         <div class="toggle-label">
-          <span style="font-size:14px;">Запускать воркер при старте ПК</span>
-          <span class="hint">Выключи, если хочешь запускать вручную из этого окна</span>
+          <span style="font-size:14px;">Start worker automatically on boot</span>
+          <span class="hint">Turn off to start the worker manually from this window</span>
         </div>
         <label class="switch">
           <input id="autostartToggle" type="checkbox" checked />
@@ -349,31 +349,31 @@ export function renderSetupHtml(): string {
     <!-- 3. Google Drive (rclone — zero Cloud Console!) -->
     <section class="card">
       <div class="card-header">
-        <h2 class="card-title">3. Google Drive Sync (обычный аккаунт через rclone)</h2>
-        <span id="gdriveBadge" class="badge">Не подключён</span>
+        <h2 class="card-title">3. Google Drive Sync (via rclone)</h2>
+        <span id="gdriveBadge" class="badge">Not connected</span>
       </div>
       <div id="rcloneMissingHint" class="error-banner hidden">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-          <span>Для входа в Google Drive без Google Cloud Console нужен <b>rclone</b>.</span>
-          <button id="installRcloneBtn" type="button">Установить rclone автоматически</button>
+          <span><b>rclone</b> is required to sign in to Google Drive without Google Cloud Console.</span>
+          <button id="installRcloneBtn" type="button">Install rclone automatically</button>
         </div>
       </div>
       <div class="row">
         <input id="remoteFolder" type="text" placeholder="ObsCompanion/MyVault" />
-        <button id="rcloneAuthBtn" type="button">Войти в Google Drive</button>
+        <button id="rcloneAuthBtn" type="button">Sign in to Google Drive</button>
       </div>
       <span class="hint">
-        Откроет обычный вход в Google-аккаунт в браузере (через rclone) — никаких Client ID и Cloud Console.
+        Opens regular Google sign-in in your browser via rclone — no Client ID or Cloud Console required.
       </span>
       <details>
-        <summary>Расширенно: свой Google Cloud OAuth Client ID (опционально)</summary>
+        <summary>Advanced: custom Google Cloud OAuth Client ID (optional)</summary>
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;">
           <div class="row">
             <input id="clientId" type="text" placeholder="Google OAuth Client ID" />
           </div>
           <div class="row">
             <input id="clientSecret" type="password" placeholder="Google OAuth Client Secret" />
-            <button id="oauthBtn" type="button">Войти через свой OAuth</button>
+            <button id="oauthBtn" type="button">Sign in with custom OAuth</button>
           </div>
         </div>
       </details>
@@ -381,20 +381,20 @@ export function renderSetupHtml(): string {
 
     <div id="errorBox" class="error-banner hidden"></div>
 
-    <button id="applyBtn" class="primary" type="button">Установить и настроить всё</button>
+    <button id="applyBtn" class="primary" type="button">Install &amp; Configure Everything</button>
 
     <!-- Result -->
     <section id="resultCard" class="card hidden">
       <div class="card-header">
-        <h2 class="card-title">Готово!</h2>
-        <span class="badge ok">Настроено ✓</span>
+        <h2 class="card-title">All Set!</h2>
+        <span class="badge ok">Configured ✓</span>
       </div>
       <ul id="resultSteps" class="steps"></ul>
       <p class="hint" style="margin:0;">
-        Просто перезапусти Obsidian (если он сейчас открыт) — плагин <b>ObsCompanion</b> уже включён и полностью настроен.
+        Restart Obsidian (if it is currently open) — the <b>ObsCompanion</b> plugin is already enabled and configured.
       </p>
       <div id="androidExportRow" class="row hidden">
-        <button id="copyAndroidBtn" type="button">Скопировать Google Drive JSON для Android</button>
+        <button id="copyAndroidBtn" type="button">Copy Google Drive JSON for Android</button>
         <span id="copyStatus" class="hint"></span>
       </div>
     </section>
@@ -433,7 +433,7 @@ export function renderSetupHtml(): string {
         card.className = "agent-card" + (state.activeAgent === d.id ? " selected" : "");
         card.innerHTML =
           '<span class="agent-name">' + d.name + '</span>' +
-          '<span class="agent-meta">' + (d.bin ? "✓ Найден" : "Не найден") + (d.audio ? " · 🎙 Голос" : " · Текст") + '</span>';
+          '<span class="agent-meta">' + (d.bin ? "✓ Found" : "Not found") + (d.audio ? " · 🎙 Voice" : " · Text") + '</span>';
         card.onclick = () => {
           state.activeAgent = d.id;
           renderAgents(binaries);
@@ -447,12 +447,12 @@ export function renderSetupHtml(): string {
       const startBtn = $("startWorkerBtn");
       const stopBtn = $("stopWorkerBtn");
       if (svc.running) {
-        badge.textContent = "Воркер работает";
+        badge.textContent = "Worker running";
         badge.className = "badge ok";
         startBtn.classList.add("hidden");
         stopBtn.classList.remove("hidden");
       } else {
-        badge.textContent = "Воркер остановлен";
+        badge.textContent = "Worker stopped";
         badge.className = "badge warn";
         startBtn.classList.remove("hidden");
         stopBtn.classList.add("hidden");
@@ -462,13 +462,13 @@ export function renderSetupHtml(): string {
     function updateGDriveBadge() {
       const badge = $("gdriveBadge");
       if (state.rclone && state.rcloneConfigured) {
-        badge.textContent = "Подключён (rclone) ✓";
+        badge.textContent = "Connected (rclone) ✓";
         badge.className = "badge ok";
       } else if (state.googleDrive && state.googleDrive.refreshToken) {
-        badge.textContent = "Подключён (OAuth) ✓";
+        badge.textContent = "Connected (OAuth) ✓";
         badge.className = "badge ok";
       } else {
-        badge.textContent = "Не подключён";
+        badge.textContent = "Not connected";
         badge.className = "badge";
       }
     }
@@ -590,26 +590,26 @@ export function renderSetupHtml(): string {
     $("installRcloneBtn").onclick = async () => {
       showError("");
       $("installRcloneBtn").disabled = true;
-      $("installRcloneBtn").textContent = "Устанавливаем rclone...";
+      $("installRcloneBtn").textContent = "Installing rclone...";
       try {
         const res = await fetch("/api/rclone/install", { method: "POST" });
         const data = await res.json();
         if (!res.ok || !data.ok) {
-          throw new Error(data.detail || data.error || "Не удалось установить rclone");
+          throw new Error(data.detail || data.error || "Failed to install rclone");
         }
         await loadState();
       } catch (err) {
         showError(err.message);
       } finally {
         $("installRcloneBtn").disabled = false;
-        $("installRcloneBtn").textContent = "Установить rclone автоматически";
+        $("installRcloneBtn").textContent = "Install rclone automatically";
       }
     };
 
     $("rcloneAuthBtn").onclick = async () => {
       showError("");
       $("rcloneAuthBtn").disabled = true;
-      $("rcloneAuthBtn").textContent = "Ждём вход в браузере...";
+      $("rcloneAuthBtn").textContent = "Waiting for browser login...";
       try {
         const res = await fetch("/api/rclone/auth/start", {
           method: "POST",
@@ -620,7 +620,7 @@ export function renderSetupHtml(): string {
           }),
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Не удалось запустить rclone authorize");
+        if (!res.ok) throw new Error(data.error || "Failed to start rclone authorize");
 
         for (let i = 0; i < 120; i++) {
           await new Promise((r) => setTimeout(r, 1500));
@@ -633,14 +633,14 @@ export function renderSetupHtml(): string {
             break;
           }
           if (st.status === "error") {
-            throw new Error(st.error || "Ошибка авторизации через rclone");
+            throw new Error(st.error || "rclone authorization failed");
           }
         }
       } catch (err) {
         showError(err.message);
       } finally {
         $("rcloneAuthBtn").disabled = false;
-        $("rcloneAuthBtn").textContent = "Войти в Google Drive";
+        $("rcloneAuthBtn").textContent = "Sign in to Google Drive";
       }
     };
 
@@ -649,11 +649,11 @@ export function renderSetupHtml(): string {
       const clientId = $("clientId").value.trim();
       const clientSecret = $("clientSecret").value.trim();
       if (!clientId) {
-        showError("Укажи Google OAuth Client ID перед входом.");
+        showError("Enter Google OAuth Client ID first.");
         return;
       }
       $("oauthBtn").disabled = true;
-      $("oauthBtn").textContent = "Ждём вход в браузере...";
+      $("oauthBtn").textContent = "Waiting for browser login...";
       try {
         const res = await fetch("/api/oauth/start", {
           method: "POST",
@@ -665,10 +665,9 @@ export function renderSetupHtml(): string {
           }),
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Не удалось запустить OAuth");
+        if (!res.ok) throw new Error(data.error || "Failed to start OAuth");
         window.open(data.authUrl, "_blank");
 
-        // Poll until OAuth completes
         for (let i = 0; i < 120; i++) {
           await new Promise((r) => setTimeout(r, 1500));
           const stRes = await fetch("/api/oauth/status");
@@ -679,14 +678,14 @@ export function renderSetupHtml(): string {
             break;
           }
           if (st.status === "error") {
-            throw new Error(st.error || "Ошибка авторизации Google");
+            throw new Error(st.error || "Google authorization failed");
           }
         }
       } catch (err) {
         showError(err.message);
       } finally {
         $("oauthBtn").disabled = false;
-        $("oauthBtn").textContent = "Войти в Google";
+        $("oauthBtn").textContent = "Sign in with custom OAuth";
       }
     };
 
@@ -694,11 +693,11 @@ export function renderSetupHtml(): string {
       showError("");
       const vaultPath = $("vaultPath").value.trim();
       if (!vaultPath) {
-        showError("Укажи путь к хранилищу Obsidian.");
+        showError("Please enter your Obsidian vault path.");
         return;
       }
       $("applyBtn").disabled = true;
-      $("applyBtn").textContent = "Настраиваем...";
+      $("applyBtn").textContent = "Configuring...";
       try {
         const res = await fetch("/api/apply", {
           method: "POST",
@@ -726,7 +725,7 @@ export function renderSetupHtml(): string {
           }),
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Ошибка настройки");
+        if (!res.ok) throw new Error(data.error || "Configuration failed");
 
         const ul = $("resultSteps");
         ul.innerHTML = "";
@@ -749,14 +748,14 @@ export function renderSetupHtml(): string {
         showError(err.message);
       } finally {
         $("applyBtn").disabled = false;
-        $("applyBtn").textContent = "Установить и настроить всё";
+        $("applyBtn").textContent = "Install & Configure Everything";
       }
     };
 
     $("copyAndroidBtn").onclick = async () => {
       if (!state.androidExportJson) return;
       await navigator.clipboard.writeText(state.androidExportJson);
-      $("copyStatus").textContent = "Скопировано! Вставь в настройках плагина на Android.";
+      $("copyStatus").textContent = "Copied! Paste it into ObsCompanion plugin settings on Android.";
     };
 
     $("startWorkerBtn").onclick = async () => {

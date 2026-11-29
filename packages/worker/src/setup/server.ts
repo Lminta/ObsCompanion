@@ -148,7 +148,7 @@ export async function runSetupApp(params: {
         const rcloneBin = await resolveBinaryPath("rclone");
         if (!rcloneBin) {
           sendJson(res, 400, {
-            error: "rclone не установлен. Установи его: sudo pacman -S rclone (или sudo apt install rclone) и попробуй снова.",
+            error: "rclone is not installed. Install it (e.g. `sudo pacman -S rclone` or `sudo apt install rclone`) and try again.",
           });
           return;
         }
@@ -241,10 +241,10 @@ export async function runSetupApp(params: {
         if (err || !code || returnedState !== oauth.stateToken || !oauth.clientId || !oauth.verifier || !oauth.redirectUri) {
           oauth = {
             status: "error",
-            error: err ? `Google OAuth error: ${err}` : "Некорректный callback от Google",
+            error: err ? `Google OAuth error: ${err}` : "Invalid Google OAuth callback",
           };
           res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-          res.end("<h3>Ошибка авторизации Google Drive. Закрой вкладку и попробуй снова.</h3>");
+          res.end("<h3>Google Drive authorization failed. Close this tab and try again.</h3>");
           return;
         }
 
@@ -257,7 +257,7 @@ export async function runSetupApp(params: {
             redirectUri: oauth.redirectUri,
           });
           if (!tokens.refreshToken) {
-            throw new Error("Google не вернул refresh_token. Отзови доступ и попробуй снова.");
+            throw new Error("Google did not return a refresh_token. Revoke previous access and try again.");
           }
 
           oauth = {
@@ -277,8 +277,8 @@ export async function runSetupApp(params: {
           res.end(
             `<!doctype html><html><body style="font-family:sans-serif;background:#11111b;color:#cdd6f4;display:grid;place-items:center;height:100vh;margin:0;">
               <div style="text-align:center;">
-                <h2 style="color:#22c55e;">✓ Google Drive подключён!</h2>
-                <p>Эту вкладку можно закрыть — вернись в окно настройки ObsCompanion.</p>
+                <h2 style="color:#22c55e;">✓ Google Drive connected!</h2>
+                <p>You can close this tab and return to the ObsCompanion setup window.</p>
                 <script>setTimeout(() => window.close(), 1500);</script>
               </div>
             </body></html>`,
@@ -287,7 +287,7 @@ export async function runSetupApp(params: {
           const message = exchangeErr instanceof Error ? exchangeErr.message : String(exchangeErr);
           oauth = { status: "error", error: message };
           res.writeHead(500, { "Content-Type": "text/html; charset=utf-8" });
-          res.end(`<h3>Ошибка обмена токена: ${message}</h3>`);
+          res.end(`<h3>Token exchange failed: ${message}</h3>`);
         }
         return;
       }

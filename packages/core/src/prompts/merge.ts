@@ -2,50 +2,50 @@ import type { MergeRequest } from "../types.ts";
 
 export function buildMergePrompt(req: MergeRequest): string {
   const sections: string[] = [
-    "Ты — ИИ-агент разрешения конфликтов синхронизации для Obsidian vault.",
+    "You are an AI sync conflict resolution agent for an Obsidian vault.",
     "",
-    "## Задача",
-    `Объедини две разошедшиеся версии Markdown-заметки \`${req.filePath}\` в единый, чистый и целостный файл.`,
+    "## Task",
+    `Merge two diverged versions of the Markdown note \`${req.filePath}\` into a single, clean, coherent file.`,
     "",
-    "## Строгие правила 3-way merge",
-    "1. **НЕ ТЕРЯЙ ДАННЫЕ.** Сохрани все осмысленные добавления и правки из обеих версий (`LOCAL` и `REMOTE`).",
-    "2. Если предоставлена версия `BASE` (общий предок):",
-    "   - Удаление, сделанное только с одной стороны (при неизменённой другой стороне), следует сохранить как удаление.",
-    "   - Независимые добавления с обеих сторон следует объединить.",
-    "3. Аккуратно объедини YAML frontmatter: объедини массивы (`tags`, `aliases`) без дубликатов, сохрани более свежее `updated`/`modified`.",
-    "4. Для списков задач (`- [ ]` / `- [x]`): если задача отмечена выполненной хотя бы в одной из версий (при условии, что в `BASE` она была невыполнена), оставь её выполненной `- [x]`.",
-    "5. Сохрани все свёрнутые блоки `> [!raw]- ...` из обеих версий, если они различаются.",
-    "6. Не добавляй маркеры `<<<<<<<`, `=======`, `>>>>>>>` в итоговый текст.",
-    "7. **НЕ редактируй файлы на диске сам** — просто верни объединённый текст в JSON-ответе.",
-    "8. Возвращай `needs_clarification` ТОЛЬКО в крайнем случае, если обе стороны изменили один и тот же критичный факт взаимоисключающим образом (например, разные даты дедлайна или суммы) и невозможно сохранить оба варианта без потери смысла.",
+    "## Strict 3-Way Merge Rules",
+    "1. **DO NOT LOSE DATA.** Preserve all meaningful additions and edits from both versions (`LOCAL` and `REMOTE`).",
+    "2. If a `BASE` (common ancestor) version is provided:",
+    "   - A deletion made on only one side (while the other side left it unchanged) should be kept as a deletion.",
+    "   - Independent additions from both sides should be combined cleanly.",
+    "3. Merge YAML frontmatter cleanly: union array fields (`tags`, `aliases`) without duplicates and keep the newer `updated`/`modified` timestamp.",
+    "4. For task checkboxes (`- [ ]` / `- [x]`): if a task was checked off on at least one side (while unchecked in `BASE`), keep it checked `- [x]`.",
+    "5. Preserve all collapsed `> [!raw]- ...` blocks from both versions if they differ.",
+    "6. Never emit conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`) in the merged output.",
+    "7. **DO NOT edit files on disk yourself** — return the merged text strictly in the JSON output.",
+    "8. Return `needs_clarification` ONLY in extreme cases where both sides modified the exact same critical fact in mutually exclusive ways (e.g. conflicting deadlines or amounts) and keeping both without clarification would lose meaning.",
     "",
   ];
 
   if (req.baseContent !== undefined) {
-    sections.push("### BASE (общий предок)", "````markdown", req.baseContent, "````", "");
+    sections.push("### BASE (common ancestor)", "````markdown", req.baseContent, "````", "");
   } else {
-    sections.push("### BASE", "_Общий предок отсутствует — выполни аккуратный 2-way merge без потери информации._", "");
+    sections.push("### BASE", "_No common ancestor available — perform a careful lossless 2-way merge._", "");
   }
 
-  sections.push("### LOCAL (локальная версия)", "````markdown", req.localContent, "````", "");
-  sections.push("### REMOTE (облачная версия с Google Drive)", "````markdown", req.remoteContent, "````", "");
+  sections.push("### LOCAL (local version)", "````markdown", req.localContent, "````", "");
+  sections.push("### REMOTE (cloud version from Google Drive)", "````markdown", req.remoteContent, "````", "");
 
   if (req.clarificationAnswer) {
-    sections.push("### Уточнение от пользователя", req.clarificationAnswer, "");
+    sections.push("### User Clarification", req.clarificationAnswer, "");
   }
 
   sections.push(
-    "## Формат ответа (СТРОГО JSON)",
-    "Выведи ЕДИНСТВЕННЫЙ JSON-объект (в ```json ... ``` блоке):",
+    "## Output Format (STRICT JSON)",
+    "Output a SINGLE JSON object (optionally in a ```json ... ``` fence):",
     "",
-    "При успешном мерже:",
+    "On successful merge:",
     "```json",
-    '{"status":"merged","summary":"Кратко что объединено","mergedContent":"<полный итоговый markdown>"}',
+    '{"status":"merged","summary":"Brief summary of merged changes","mergedContent":"<full merged markdown>"}',
     "```",
     "",
-    "ТОЛЬКО в неразрешимом крайнем случае:",
+    "ONLY in an unresolvable extreme edge case:",
     "```json",
-    '{"status":"needs_clarification","question":"Короткий вопрос","options":["Вариант A","Вариант B"],"context":"В чём противоречие"}',
+    '{"status":"needs_clarification","question":"Short question","options":["Option A","Option B"],"context":"Description of the contradiction"}',
     "```",
   );
 

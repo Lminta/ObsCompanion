@@ -125,13 +125,13 @@ describe("@obs-companion/core utilities", () => {
   });
 
   it("formats collapsed raw callout correctly", () => {
-    const block = formatRawCallout("строка 1\n\nстрока 2", {
+    const block = formatRawCallout("line 1\n\nline 2", {
       source: "voice",
       timestamp: "2026-11-29",
     });
     assert.equal(
       block,
-      "> [!raw]- Исходная запись (голос, 2026-11-29)\n> строка 1\n>\n> строка 2",
+      "> [!raw]- Raw input (voice, 2026-11-29)\n> line 1\n>\n> line 2",
     );
   });
 
@@ -141,14 +141,14 @@ describe("@obs-companion/core utilities", () => {
         id: "cap-1",
         createdAt: "2026-11-29T20:00:00Z",
         source: "text",
-        text: "Купить кофе и доделать план",
+        text: "Buy coffee and finish the plan",
         deviceId: "linux-pc",
       },
-      customRules: "Задачи клади в Tasks/",
+      customRules: "Place tasks in Tasks/",
     });
-    assert.match(sec, /ПОЛНЫЙ АВТОПИЛОТ/);
-    assert.match(sec, /> \[!raw\]- Исходная запись/);
-    assert.match(sec, /Задачи клади в Tasks\//);
+    assert.match(sec, /FULL AUTOPILOT/);
+    assert.match(sec, /> \[!raw\]- Raw input/);
+    assert.match(sec, /Place tasks in Tasks\//);
     assert.doesNotMatch(sec, /ENGLISH ONLY/);
 
     const secEn = buildSecretaryPrompt({
@@ -156,7 +156,7 @@ describe("@obs-companion/core utilities", () => {
         id: "cap-2",
         createdAt: "2026-11-29T20:00:00Z",
         source: "text",
-        text: "Купить кофе и доделать план",
+        text: "Buy coffee and finish the plan",
         translateToEnglish: true,
         deviceId: "linux-pc",
       },
@@ -186,7 +186,7 @@ describe("InboxQueue", () => {
     const { item, jsonPath } = await queue.enqueueCapture({
       deviceId: "android-tablet",
       source: "voice",
-      text: "Заметка голосом",
+      text: "Voice note",
       audioBytes: new Uint8Array([1, 2, 3, 4]),
       audioMimeType: "audio/ogg",
     });

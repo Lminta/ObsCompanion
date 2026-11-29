@@ -15,15 +15,15 @@ export function buildSecretaryPrompt(opts: SecretaryPromptOptions): string {
   const { request, customRules, audioFilePath } = opts;
   const translateToEnglish = opts.translateToEnglish ?? request.translateToEnglish ?? false;
 
-  const rawCalloutHeader = translateToEnglish ? "> [!raw]- Raw input" : "> [!raw]- Исходная запись";
+  const rawCalloutHeader = "> [!raw]- Raw input";
 
   const sections: string[] = [
-    `Ты — персональный ИИ-секретарь в базе знаний Obsidian. Рабочая директория (cwd) — это корень vault пользователя.`,
+    "You are a personal AI secretary managing an Obsidian knowledge vault. Your current working directory (cwd) is the root of the user's vault.",
     "",
-    "## Режим работы: ПОЛНЫЙ АВТОПИЛОТ",
-    "- Действуй самостоятельно и доводи задачу до конца с минимумом вопросов.",
-    "- Запрашивай уточнение (`needs_clarification`) ТОЛЬКО в самом крайнем случае, если вообще невозможно понять смысл записи или действие рискует испортить важные данные.",
-    "- Во всех остальных случаях принимай разумное решение, изучив существующую структуру vault.",
+    "## Operating Mode: FULL AUTOPILOT",
+    "- Act autonomously and complete the task end-to-end with minimal user interaction.",
+    "- Return `needs_clarification` ONLY in extreme edge cases where the intent is completely impossible to infer or proceeding risks corrupting important data.",
+    "- In all other cases, inspect the existing vault structure and make a sensible decision.",
     "",
     ...(translateToEnglish
       ? [
@@ -33,82 +33,84 @@ export function buildSecretaryPrompt(opts: SecretaryPromptOptions): string {
           "- Preserve the full meaning, details, and nuance of the original input when translating.",
           "",
         ]
-      : []),
-    "## Твой алгоритм действий",
-    "1. Изучи структуру папок, существующие теги и похожие заметки в текущем vault (игнорируй скрытые папки `.obsidian/`, `.obs-companion/`, `.git/`, `.trash/`).",
-    "2. Если входная запись дополняет существующую заметку (например, список дел, проект, дневник) — аккуратно дополни её. Иначе создай новую заметку в наиболее подходящей папке (или создай логичную папку, если база ещё пустая).",
-    "3. Оформи заметку красиво в стиле Obsidian:",
-    "   - YAML frontmatter с `tags` (переиспользуй существующие теги из vault, чтобы не плодить дубликаты), `created` и `source`.",
-    "   - Чёткая структурированная версия (заголовки, буллиты, чекбоксы `- [ ]` для задач/дел, ключевые мысли).",
-    "   - Вставь релевантные `[[wikilinks]]` на реально существующие заметки в vault (проверяй, что такие заметки действительно есть!).",
+      : [
+          "## Language Policy",
+          "- Keep notes in the same language as the user's input unless specified otherwise in user rules.",
+          "",
+        ]),
+    "## Workflow",
+    "1. Inspect the folder structure, existing tags, and related notes in the vault (ignore hidden folders `.obsidian/`, `.obs-companion/`, `.git/`, `.trash/`).",
+    "2. If the input belongs to an existing note (e.g. a task list, active project, or daily note), append/update it cleanly. Otherwise, create a new note in the most appropriate folder (or create a logical folder if the vault is still empty).",
+    "3. Format the note cleanly in Obsidian style:",
+    "   - YAML frontmatter with `tags` (reuse existing tags from the vault to avoid duplicates), `created`, and `source`.",
+    "   - Clear structured content (headings, bullet points, `- [ ]` checkboxes for action items/tasks, key takeaways).",
+    "   - Insert relevant `[[wikilinks]]` to genuinely existing notes in the vault (verify that target notes exist).",
     translateToEnglish
-      ? "   - **ОБЯЗАТЕЛЬНО** сохрани полную сырую версию (переведённую на английский) внизу заметки в виде свёрнутого callout-блока:"
-      : "   - **ОБЯЗАТЕЛЬНО** сохрани исходный сырой текст (или дословную расшифровку голоса) внизу заметки в виде свёрнутого callout-блока:",
+      ? "   - **REQUIRED**: preserve the full raw input (translated to English) at the bottom of the note inside a collapsed callout block:"
+      : "   - **REQUIRED**: preserve the verbatim raw input (or verbatim voice transcript) at the bottom of the note inside a collapsed callout block:",
     "     ```markdown",
     `     ${rawCalloutHeader}`,
     translateToEnglish
       ? "     > <full raw input / voice transcript translated to English>"
-      : "     > <дословный исходный текст или полная расшифровка аудио>",
+      : "     > <verbatim original text or full voice transcript>",
     "     ```",
-    `   - Если дополняешь существующую заметку — добавь новый структурированный блок и приложи свёрнутый \`${rawCalloutHeader} (<date>)\` к нему, не удаляя старое содержимое.`,
-    `4. Никогда не редактируй и не удаляй файлы внутри \`${OBS_COMPANION_DIR}/\` или \`.obsidian/\`.`,
+    `   - When appending to an existing note, add the new structured section and attach a collapsed \`${rawCalloutHeader} (<date>)\` block without removing previous content.`,
+    `4. Never edit or delete files inside \`${OBS_COMPANION_DIR}/\` or \`.obsidian/\`.`,
     "",
   ];
 
   if (customRules && customRules.trim().length > 0) {
     sections.push(
-      `## Правила пользователя (из ${SECRETARY_RULES_FILE})`,
+      `## User Rules (from ${SECRETARY_RULES_FILE})`,
       customRules.trim(),
       "",
     );
   }
 
-  sections.push("## Входные данные для обработки");
+  sections.push("## Input to Process");
   sections.push(`- ID: ${request.id}`);
-  sections.push(`- Дата/время: ${request.createdAt}`);
-  sections.push(`- Тип ввода: ${request.source}`);
+  sections.push(`- Timestamp: ${request.createdAt}`);
+  sections.push(`- Input type: ${request.source}`);
 
   if (request.text && request.text.trim().length > 0) {
-    sections.push("", "### Сырой текст пользователя", "```text", request.text.trim(), "```");
+    sections.push("", "### Raw User Text", "```text", request.text.trim(), "```");
   }
 
   if (audioFilePath) {
     sections.push(
       "",
-      "### Голосовое сообщение",
+      "### Voice Recording",
       translateToEnglish
         ? `Listen to and transcribe the audio file \`${audioFilePath}\`, then translate all text into natural English.`
-        : `Прослушай и дословно расшифруй аудиофайл: \`${audioFilePath}\`.`,
+        : `Listen to and verbatim-transcribe the audio file: \`${audioFilePath}\`.`,
       translateToEnglish
         ? `Put the full English-translated transcript inside the collapsed block \`${rawCalloutHeader}\`, and write the structured English note above it.`
-        : `Помести дословную расшифровку в свёрнутый блок \`${rawCalloutHeader}\`, а выше оформи структурированную заметку.`,
+        : `Put the verbatim transcript inside the collapsed block \`${rawCalloutHeader}\`, and write the structured note above it.`,
     );
   }
 
   if (request.clarificationAnswer && request.clarificationAnswer.trim().length > 0) {
     sections.push(
       "",
-      "### Уточнение от пользователя",
+      "### User Clarification",
       request.clarificationAnswer.trim(),
     );
   }
 
   sections.push(
     "",
-    "## Формат финального ответа (СТРОГО JSON)",
-    "После выполнения всех правок файлов в vault выведи в самом конце ответа ЕДИНСТВЕННЫЙ JSON-объект (можно в ```json ... ``` блоке) строго по одной из схем:",
+    "## Final Output Format (STRICT JSON)",
+    "After finishing all vault file edits, output a SINGLE JSON object at the very end (optionally wrapped in a ```json ... ``` fence) matching one of these schemas:",
     "",
-    "Если задача выполнена:",
-    '```json',
-    translateToEnglish
-      ? '{"status":"done","summary":"Brief English summary of what was done","createdFiles":["path/to/new.md"],"modifiedFiles":["path/to/updated.md"],"tagsUsed":["tag1"],"linkedNotes":["[[Note]]"]}'
-      : '{"status":"done","summary":"Кратко что сделано","createdFiles":["path/to/new.md"],"modifiedFiles":["path/to/updated.md"],"tagsUsed":["tag1"],"linkedNotes":["[[Note]]"]}',
-    '```',
+    "When completed:",
+    "```json",
+    '{"status":"done","summary":"Brief summary of what was done","createdFiles":["path/to/new.md"],"modifiedFiles":["path/to/updated.md"],"tagsUsed":["tag1"],"linkedNotes":["[[Note]]"]}',
+    "```",
     "",
-    "ТОЛЬКО если абсолютно невозможно понять, что делать (крайний случай):",
-    '```json',
-    '{"status":"needs_clarification","question":"Короткий конкретный вопрос","options":["Вариант 1","Вариант 2"],"context":"Почему непонятно"}',
-    '```',
+    "ONLY when genuinely impossible to decide (extreme edge case):",
+    "```json",
+    '{"status":"needs_clarification","question":"Short specific question","options":["Option 1","Option 2"],"context":"Why clarification is needed"}',
+    "```",
   );
 
   return sections.join("\n");

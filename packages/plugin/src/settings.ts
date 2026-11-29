@@ -44,21 +44,21 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
 
-    containerEl.createEl("h2", { text: "ObsCompanion — ИИ-секретарь и Sync" });
+    containerEl.createEl("h2", { text: "ObsCompanion — AI Secretary & Sync" });
 
     // ── Agent & Local Worker ──────────────────────────────────────────────────
-    containerEl.createEl("h3", { text: "Агент и локальный воркер" });
+    containerEl.createEl("h3", { text: "AI Agent & Local Worker" });
 
     new Setting(containerEl)
-      .setName("Активный ИИ-агент")
+      .setName("Active AI Agent")
       .setDesc(
-        "Кнопка микрофона показывается только если агент поддерживает прямой ввод аудиофайлов (Antigravity: да; Claude/Codex: скрыта).",
+        "The microphone button is shown only when the selected agent natively supports headless audio input (Antigravity: yes; Claude/Codex: hidden).",
       )
       .addDropdown((dd) =>
         dd
-          .addOption("antigravity", "Google Antigravity (agy) — текст + голос")
-          .addOption("claude", "Claude Code — текст")
-          .addOption("codex", "OpenAI Codex CLI — текст")
+          .addOption("antigravity", "Google Antigravity (agy) — text + voice")
+          .addOption("claude", "Claude Code — text")
+          .addOption("codex", "OpenAI Codex CLI — text")
           .setValue(this.plugin.settings.activeAgent)
           .onChange(async (val) => {
             this.plugin.settings.activeAgent = val as AgentId;
@@ -79,9 +79,9 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("URL локального воркера")
+      .setName("Local Worker URL")
       .setDesc(
-        "Обычно http://127.0.0.1:27182 (работает и на Linux ПК, и в Omalauncher Arch proot на Android). Если воркер недоступен, заметки автоматически уходят в очередь Google Drive.",
+        "Usually http://127.0.0.1:27182 (works on Linux PC and Omalauncher Arch proot on Android). When unreachable, captures queue into Google Drive automatically.",
       )
       .addText((text) =>
         text
@@ -94,12 +94,12 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Bearer-токен воркера")
-      .setDesc("Токен из `~/.config/obs-companion/worker.json` (создаётся командой `init`).")
+      .setName("Worker Bearer Token")
+      .setDesc("Token from ~/.config/obs-companion/worker.json (auto-filled by setup.sh).")
       .addText((text) => {
         text.inputEl.type = "password";
         text
-          .setPlaceholder("Вставь authToken")
+          .setPlaceholder("Paste authToken")
           .setValue(this.plugin.settings.workerToken)
           .onChange(async (val) => {
             this.plugin.settings.workerToken = val.trim();
@@ -108,39 +108,41 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
-      .setName("Проверить связь с воркером")
-      .setDesc("Проверяет /health и список доступных агентов.")
+      .setName("Test Worker Connection")
+      .setDesc("Checks /health and lists available agents.")
       .addButton((btn) =>
-        btn.setButtonText("Проверить").onClick(async () => {
+        btn.setButtonText("Test").onClick(async () => {
           btn.setDisabled(true);
           const health = await this.plugin.bridge.checkHealth(2500);
           btn.setDisabled(false);
           if (!health) {
-            new Notice("Воркер недоступен — плагин будет использовать оффлайн-очередь Google Drive.");
+            new Notice("Worker unreachable — plugin will use the offline Google Drive queue.");
             return;
           }
           const summary = health.agents
-            .map((a) => `${a.id}: ${a.available ? "OK" : "нет"} (audio=${a.capabilities.audio})`)
+            .map((a) => `${a.id}: ${a.available ? "OK" : "missing"} (audio=${a.capabilities.audio})`)
             .join(" | ");
-          new Notice(`Воркер онлайн (${health.activeAgent}) — ${summary}`, 7000);
+          new Notice(`Worker online (${health.activeAgent}) — ${summary}`, 7000);
         }),
       );
 
     new Setting(containerEl)
-      .setName("Правила секретаря (SECRETARY.md)")
-      .setDesc("Опиши свои папки, теги и стиль заметок в файле SECRETARY.md в корне vault.")
+      .setName("Secretary Rules (SECRETARY.md)")
+      .setDesc("Describe your folder layout, tag rules, and note style in SECRETARY.md at the vault root.")
       .addButton((btn) =>
-        btn.setButtonText("Открыть / создать").onClick(async () => {
+        btn.setButtonText("Open / Create").onClick(async () => {
           await this.plugin.openOrCreateSecretaryRules();
         }),
       );
 
     // ── Google Drive Sync ─────────────────────────────────────────────────────
-    containerEl.createEl("h3", { text: "Синхронизация с Google Drive + AI-мерж" });
+    containerEl.createEl("h3", { text: "Direct Plugin Google Drive Sync (Optional)" });
 
     new Setting(containerEl)
-      .setName("Включить синхронизацию с Google Drive")
-      .setDesc("Автоматическая 3-way синхронизация vault с ИИ-мержем конфликтов.")
+      .setName("Enable Direct Plugin Sync")
+      .setDesc(
+        "Optional direct Google Drive 3-way sync inside Obsidian (not needed when syncing via the rclone worker).",
+      )
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.syncEnabled).onChange(async (val) => {
           this.plugin.settings.syncEnabled = val;
@@ -150,7 +152,7 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Синхронизировать при запуске Obsidian")
+      .setName("Sync on Obsidian Startup")
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.syncOnStartup).onChange(async (val) => {
           this.plugin.settings.syncOnStartup = val;
@@ -159,8 +161,8 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Интервал автосинка (секунды)")
-      .setDesc("Минимум 30 секунд. 0 — только ручной и по отправке заметки.")
+      .setName("Auto-Sync Interval (seconds)")
+      .setDesc("Minimum 30 seconds. Set to 0 for manual and post-capture sync only.")
       .addText((text) =>
         text
           .setValue(String(this.plugin.settings.syncIntervalSeconds))
@@ -175,24 +177,22 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
       );
 
     const gdriveStatus = this.plugin.settings.googleDrive?.refreshToken
-      ? `Подключено (${this.plugin.settings.googleDrive.rootFolderName}/${this.plugin.settings.googleDrive.vaultFolderName})`
-      : "Не подключено";
+      ? `Connected (${this.plugin.settings.googleDrive.rootFolderName}/${this.plugin.settings.googleDrive.vaultFolderName})`
+      : "Not connected";
 
     new Setting(containerEl)
-      .setName("Статус Google Drive")
+      .setName("Google Drive Status")
       .setDesc(gdriveStatus)
       .addButton((btn) =>
-        btn.setButtonText("Синхронизировать сейчас").onClick(async () => {
+        btn.setButtonText("Sync Now").onClick(async () => {
           await this.plugin.runSyncNow(true);
         }),
       );
 
     // Fast import of credentials JSON produced by `obs-companion-worker oauth-gdrive`
     const importSetting = new Setting(containerEl)
-      .setName("Быстрый импорт Google Drive JSON (удобно для Android)")
-      .setDesc(
-        "Выполни `obs-companion-worker oauth-gdrive` на ПК и вставь полученный JSON сюда — не нужно отдельно проходить OAuth на телефоне.",
-      );
+      .setName("Quick Import Google Drive JSON")
+      .setDesc("Paste the JSON snippet from `obs-companion-worker oauth-gdrive` to connect without browser OAuth.");
     let importValue = "";
     importSetting.addTextArea((ta) => {
       ta.inputEl.addClass("obs-companion-import-area");
@@ -202,11 +202,11 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
       });
     });
     importSetting.addButton((btn) =>
-      btn.setButtonText("Импортировать").setCta().onClick(async () => {
+      btn.setButtonText("Import").setCta().onClick(async () => {
         try {
           const parsed = JSON.parse(importValue) as Partial<GoogleDriveCredentials>;
           if (!parsed.clientId || !parsed.refreshToken) {
-            new Notice("JSON должен содержать clientId и refreshToken.");
+            new Notice("JSON must include clientId and refreshToken.");
             return;
           }
           this.plugin.settings.googleDrive = {
@@ -222,10 +222,10 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
           this.plugin.settings.syncEnabled = true;
           await this.plugin.saveSettings();
           this.plugin.restartSyncScheduler();
-          new Notice("Google Drive успешно подключён!");
+          new Notice("Google Drive connected!");
           this.display();
         } catch (err) {
-          new Notice(`Ошибка JSON: ${err instanceof Error ? err.message : String(err)}`);
+          new Notice(`Invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
         }
       }),
     );
@@ -234,8 +234,8 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
     let pkceClientId = this.plugin.settings.googleDrive?.clientId ?? "";
     let pkceClientSecret = this.plugin.settings.googleDrive?.clientSecret ?? "";
     new Setting(containerEl)
-      .setName("Или вход через браузер (OAuth PKCE)")
-      .setDesc("Требует OAuth Client ID с redirect URI `obsidian://obs-companion-oauth`.")
+      .setName("Or Sign In via Browser (OAuth PKCE)")
+      .setDesc("Requires an OAuth Client ID with redirect URI `obsidian://obs-companion-oauth`.")
       .addText((t) =>
         t
           .setPlaceholder("Google OAuth Client ID")
@@ -246,16 +246,16 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
       )
       .addText((t) => {
         t.inputEl.type = "password";
-        t.setPlaceholder("Client Secret (опц.)")
+        t.setPlaceholder("Client Secret (optional)")
           .setValue(pkceClientSecret)
           .onChange((v) => {
             pkceClientSecret = v.trim();
           });
       })
       .addButton((btn) =>
-        btn.setButtonText("Авторизоваться").onClick(() => {
+        btn.setButtonText("Authorize").onClick(() => {
           if (!pkceClientId) {
-            new Notice("Укажи Google OAuth Client ID.");
+            new Notice("Enter a Google OAuth Client ID.");
             return;
           }
           this.plugin.startBrowserPkceOAuth(pkceClientId, pkceClientSecret || undefined);
@@ -263,8 +263,8 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Дополнительные исключения синка")
-      .setDesc("По одному пути/папке на строку (например, `Templates/Private`).")
+      .setName("Extra Sync Ignore Patterns")
+      .setDesc("One path or folder per line (e.g. `Templates/Private`).")
       .addTextArea((ta) =>
         ta
           .setValue(this.plugin.settings.extraIgnorePatterns)

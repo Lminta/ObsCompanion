@@ -442,7 +442,7 @@ export class SyncEngine {
                     options: outcome.options,
                     context:
                       outcome.context ??
-                      `Конфликт синхронизации файла \`${path}\`. Бэкапы сохранены в \`${backups.localBackupPath}\` и \`${backups.remoteBackupPath}\`.`,
+                      `Sync conflict on file \`${path}\`. Backups saved to \`${backups.localBackupPath}\` and \`${backups.remoteBackupPath}\`.`,
                     relatedFilePath: path,
                   });
                   await this.fs.ensureDir(dirnameVaultPath(review.path));

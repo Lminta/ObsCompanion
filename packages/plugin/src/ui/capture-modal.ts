@@ -51,11 +51,11 @@ export class CaptureModal extends Modal {
     contentEl.empty();
     contentEl.addClass("obs-companion-capture-modal");
 
-    contentEl.createEl("h3", { text: "ObsCompanion — ИИ-секретарь" });
+    contentEl.createEl("h3", { text: "ObsCompanion — AI Secretary" });
 
     const badgeText = this.opts.workerOnline
-      ? `Локальный агент: ${this.opts.activeAgent}`
-      : `Агент оффлайн → очередь Google Drive (${this.opts.activeAgent})`;
+      ? `Local agent: ${this.opts.activeAgent}`
+      : `Agent offline → Google Drive queue (${this.opts.activeAgent})`;
     const badge = contentEl.createDiv({
       text: badgeText,
       cls: `obs-companion-route-badge ${this.opts.workerOnline ? "is-online" : ""}`,
@@ -66,7 +66,7 @@ export class CaptureModal extends Modal {
       cls: "obs-companion-textarea",
       attr: {
         placeholder:
-          "Изложи идею, план, список дел или мысль... (Ctrl+Enter для отправки в автопилот)",
+          "Write an idea, plan, task list, or thought... (Ctrl+Enter to send on autopilot)",
       },
     });
 
@@ -76,7 +76,7 @@ export class CaptureModal extends Modal {
     if (this.opts.audioSupported) {
       const voiceRow = actions.createDiv({ cls: "obs-companion-voice-row" });
       const recordBtn = voiceRow.createEl("button", {
-        text: "🎙 Записать голос",
+        text: "🎙 Record voice",
         cls: "obs-companion-record-btn",
       });
       const voiceStatus = voiceRow.createSpan({ cls: "obs-companion-voice-status" });
@@ -85,12 +85,12 @@ export class CaptureModal extends Modal {
         if (this.mediaRecorder && this.mediaRecorder.state === "recording") {
           this.mediaRecorder.stop();
           recordBtn.removeClass("is-recording");
-          recordBtn.setText("🎙 Перезаписать");
+          recordBtn.setText("🎙 Re-record");
           return;
         }
 
         if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-          new Notice("Запись аудио недоступна на этом устройстве.");
+          new Notice("Audio recording is not available on this device.");
           return;
         }
 
@@ -115,24 +115,24 @@ export class CaptureModal extends Modal {
             const ab = await blob.arrayBuffer();
             this.recordedBytes = new Uint8Array(ab);
             const kb = Math.max(1, Math.round(this.recordedBytes.byteLength / 1024));
-            voiceStatus.setText(`Записано: ${this.recordSeconds}с (${kb} КБ)`);
+            voiceStatus.setText(`Recorded: ${this.recordSeconds}s (${kb} KB)`);
           };
 
           this.recordSeconds = 0;
-          voiceStatus.setText("Запись: 0с...");
+          voiceStatus.setText("Recording: 0s...");
           this.recordTimer = window.setInterval(() => {
             this.recordSeconds++;
-            voiceStatus.setText(`Запись: ${this.recordSeconds}с...`);
+            voiceStatus.setText(`Recording: ${this.recordSeconds}s...`);
           }, 1000);
 
           this.mediaRecorder.start();
           recordBtn.addClass("is-recording");
-          recordBtn.setText("⏹ Остановить");
+          recordBtn.setText("⏹ Stop");
         } catch (err) {
           this.stopTimer();
           this.stopStream();
           const msg = err instanceof Error ? err.message : String(err);
-          new Notice(`Ошибка доступа к микрофону: ${msg}`);
+          new Notice(`Microphone access error: ${msg}`);
         }
       });
     } else {
@@ -140,24 +140,24 @@ export class CaptureModal extends Modal {
     }
 
     const submitBtn = actions.createEl("button", {
-      text: "Отправить секретарю",
+      text: "Send to Secretary",
       cls: "mod-cta",
     });
 
     const handleSubmit = async () => {
       if (this.mediaRecorder && this.mediaRecorder.state === "recording") {
-        new Notice("Сначала останови запись голоса.");
+        new Notice("Stop voice recording first.");
         return;
       }
       const text = textarea.value.trim();
       const hasAudio = Boolean(this.recordedBytes && this.recordedBytes.byteLength > 0);
       if (!text && !hasAudio) {
-        new Notice("Введи текст или запиши голосовое сообщение.");
+        new Notice("Enter text or record a voice memo first.");
         return;
       }
 
       submitBtn.disabled = true;
-      submitBtn.setText("Отправка...");
+      submitBtn.setText("Sending...");
       this.close();
 
       await this.opts.onSubmit({

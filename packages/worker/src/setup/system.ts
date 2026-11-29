@@ -124,7 +124,7 @@ export async function installRcloneAuto(): Promise<{
 }> {
   const existing = await resolveBinaryPath("rclone");
   if (existing) {
-    return { ok: true, binary: existing, detail: `rclone уже установлен (${existing})` };
+    return { ok: true, binary: existing, detail: `rclone is already installed (${existing})` };
   }
 
   const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
@@ -168,7 +168,7 @@ export async function installRcloneAuto(): Promise<{
     return {
       ok: false,
       detail:
-        "Не удалось автоматически установить rclone (нет pacman/apt/dnf или pkexec). Установи вручную: sudo pacman -S rclone",
+        "Could not auto-install rclone (pacman/apt/dnf or pkexec not available). Install manually: sudo pacman -S rclone",
     };
   }
 
@@ -176,13 +176,13 @@ export async function installRcloneAuto(): Promise<{
     await execFileAsync(cmd, args, { timeout: 180_000 });
     const installed = await resolveBinaryPath("rclone");
     if (!installed) {
-      return { ok: false, detail: "Установка завершилась, но бинарник rclone не найден в PATH." };
+      return { ok: false, detail: "Installation finished, but the rclone binary was not found in PATH." };
     }
-    return { ok: true, binary: installed, detail: `rclone установлен (${installed})` };
+    return { ok: true, binary: installed, detail: `rclone installed (${installed})` };
   } catch (err) {
     return {
       ok: false,
-      detail: `Ошибка установки rclone: ${err instanceof Error ? err.message : String(err)}`,
+      detail: `Failed to install rclone: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
 }
@@ -234,9 +234,9 @@ export async function discoverObsidianVaults(
 /** Opens a native Linux folder picker dialog if zenity/kdialog/yad is installed. */
 export async function pickFolderNative(startDir = os.homedir()): Promise<string | null> {
   const pickers: Array<{ bin: string; args: string[] }> = [
-    { bin: "zenity", args: ["--file-selection", "--directory", "--title=Выбери папку Obsidian Vault", `--filename=${startDir}/`] },
-    { bin: "kdialog", args: ["--getexistingdirectory", startDir, "--title", "Выбери папку Obsidian Vault"] },
-    { bin: "yad", args: ["--file", "--directory", "--title=Выбери папку Obsidian Vault", `--filename=${startDir}/`] },
+    { bin: "zenity", args: ["--file-selection", "--directory", "--title=Select Obsidian Vault Folder", `--filename=${startDir}/`] },
+    { bin: "kdialog", args: ["--getexistingdirectory", startDir, "--title", "Select Obsidian Vault Folder"] },
+    { bin: "yad", args: ["--file", "--directory", "--title=Select Obsidian Vault Folder", `--filename=${startDir}/`] },
   ];
 
   for (const picker of pickers) {
@@ -442,8 +442,8 @@ echo $! > "$PID_FILE"
   return {
     scriptPath,
     detail: params.autostart
-      ? "Автостарт настроен для proot/Omalauncher (~/.bashrc, ~/.profile) и воркер запущен"
-      : "Автостарт proot/Omalauncher отключён (ручной режим)",
+      ? "Autostart configured for proot/Omalauncher (~/.bashrc, ~/.profile) and worker started"
+      : "Autostart disabled for proot/Omalauncher (manual mode)",
   };
 }
 
@@ -543,7 +543,7 @@ WantedBy=default.target
   if (params.autostart) {
     await execFileAsync("systemctl", ["--user", "enable", SERVICE_NAME], { timeout: 10_000 });
     await execFileAsync("systemctl", ["--user", "restart", SERVICE_NAME], { timeout: 10_000 });
-    return { detail: "Автозапуск включён и воркер запущен (systemd --user)" };
+    return { detail: "Autostart enabled and worker started (systemd --user)" };
   }
 
   await execFileAsync("systemctl", ["--user", "disable", SERVICE_NAME], { timeout: 10_000 }).catch(
@@ -551,13 +551,13 @@ WantedBy=default.target
   );
   if (params.startNow) {
     await execFileAsync("systemctl", ["--user", "restart", SERVICE_NAME], { timeout: 10_000 });
-    return { detail: "Режим ручного запуска: воркер запущен на текущую сессию" };
+    return { detail: "Manual mode: worker started for the current session" };
   }
 
   await execFileAsync("systemctl", ["--user", "stop", SERVICE_NAME], { timeout: 10_000 }).catch(
     () => {},
   );
-  return { detail: "Режим ручного запуска: автозапуск отключён" };
+  return { detail: "Manual mode: autostart disabled" };
 }
 
 export async function startWorkerManual(repoRoot: string, configPath: string): Promise<void> {
@@ -647,7 +647,7 @@ export async function applyFullLinuxSetup(
     if (input.omalauncher?.androidVaultFolder) {
       await fs.mkdir(vaultPath, { recursive: true });
     } else {
-      throw new Error(`Папка vault не найдена: ${vaultPath}`);
+      throw new Error(`Vault folder not found: ${vaultPath}`);
     }
   }
 
@@ -698,9 +698,9 @@ export async function applyFullLinuxSetup(
   await saveWorkerConfig(config, configPath);
   steps.push({
     id: "worker-config",
-    label: "Конфигурация воркера",
+    label: "Worker Configuration",
     ok: true,
-    detail: `Сохранено в ${configPath}`,
+    detail: `Saved to ${configPath}`,
   });
 
   const workerUrl = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`;
@@ -717,9 +717,9 @@ export async function applyFullLinuxSetup(
   });
   steps.push({
     id: "obsidian-plugin",
-    label: "Плагин Obsidian",
+    label: "Obsidian Plugin",
     ok: true,
-    detail: `Установлен, настроен и включён в ${pluginRes.pluginDir}`,
+    detail: `Installed, configured, and enabled in ${pluginRes.pluginDir}`,
   });
 
   // If Omalauncher Android folder is configured, push plugin straight to Android vault via `omalauncher put`
@@ -737,7 +737,7 @@ export async function applyFullLinuxSetup(
         id: "omalauncher-plugin",
         label: "Omalauncher Android Vault",
         ok: true,
-        detail: `Плагин отправлен в Android-папку '${omalauncher.androidVaultFolder}' через omalauncher put`,
+        detail: `Plugin pushed to Android folder '${omalauncher.androidVaultFolder}' via omalauncher put`,
       });
     } catch (err) {
       steps.push({
@@ -759,7 +759,7 @@ export async function applyFullLinuxSetup(
     });
     steps.push({
       id: "worker-service",
-      label: "Служба воркера",
+      label: "Worker Service",
       ok: true,
       detail: sysRes.detail,
     });
@@ -772,7 +772,7 @@ export async function applyFullLinuxSetup(
     });
     steps.push({
       id: "worker-service",
-      label: "Служба воркера",
+      label: "Worker Service",
       ok: true,
       detail: prootRes.detail,
     });
@@ -783,14 +783,14 @@ export async function applyFullLinuxSetup(
     const desktopPath = await installDesktopEntry(repoRoot);
     steps.push({
       id: "desktop-entry",
-      label: "Ярлык приложения",
+      label: "App Launcher Entry",
       ok: true,
-      detail: `Добавлен в меню приложений (${desktopPath})`,
+      detail: `Added to application menu (${desktopPath})`,
     });
   } catch (err) {
     steps.push({
       id: "desktop-entry",
-      label: "Ярлык приложения",
+      label: "App Launcher Entry",
       ok: false,
       detail: err instanceof Error ? err.message : String(err),
     });

@@ -189,7 +189,7 @@ export class WorkerRuntime {
               options: outcome.options,
               context:
                 outcome.context ??
-                `Отложенный конфликт файла \`${pkg.filePath}\` с устройства \`${pkg.deviceId}\`.`,
+                `Deferred sync conflict on \`${pkg.filePath}\` from device \`${pkg.deviceId}\`.`,
               relatedFilePath: pkg.filePath,
             });
             await this.vaultFs.ensureDir(dirnameVaultPath(review.path));

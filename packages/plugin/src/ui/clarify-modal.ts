@@ -22,7 +22,7 @@ export class ClarifyModal extends Modal {
   onOpen(): void {
     const { contentEl } = this;
     contentEl.empty();
-    contentEl.createEl("h3", { text: "Секретарю нужно уточнение" });
+    contentEl.createEl("h3", { text: "Clarification Needed" });
     contentEl.createEl("p", { text: this.opts.question });
 
     if (this.opts.context) {
@@ -48,15 +48,15 @@ export class ClarifyModal extends Modal {
 
     const input = contentEl.createEl("textarea", {
       cls: "obs-companion-textarea",
-      attr: { placeholder: "Или напиши свой ответ..." },
+      attr: { placeholder: "Or type your own reply..." },
     });
     input.style.minHeight = "80px";
 
     const actions = contentEl.createDiv({ cls: "obs-companion-actions" });
-    const cancelBtn = actions.createEl("button", { text: "Отмена" });
+    const cancelBtn = actions.createEl("button", { text: "Cancel" });
     cancelBtn.addEventListener("click", () => this.close());
 
-    const submitBtn = actions.createEl("button", { text: "Отправить", cls: "mod-cta" });
+    const submitBtn = actions.createEl("button", { text: "Send", cls: "mod-cta" });
     submitBtn.addEventListener("click", () => {
       const answer = input.value.trim();
       if (!answer) return;

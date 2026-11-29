@@ -9,9 +9,9 @@ export function formatRawCallout(
   rawText: string,
   options?: { title?: string; timestamp?: string; source?: "text" | "voice" },
 ): string {
-  const title = options?.title ?? "Исходная запись";
+  const title = options?.title ?? "Raw input";
   const metaSuffix = options?.timestamp
-    ? ` (${options.source === "voice" ? "голос" : "текст"}, ${options.timestamp})`
+    ? ` (${options.source === "voice" ? "voice" : "text"}, ${options.timestamp})`
     : "";
   const lines = rawText.replace(/\r\n/g, "\n").trim().split("\n");
   const quoted = lines.map((line) => (line.length > 0 ? `> ${line}` : ">")).join("\n");
@@ -43,15 +43,15 @@ export function formatNeedsReviewNote(params: {
     ...(params.relatedFilePath ? [`related: "[[${params.relatedFilePath.replace(/\.md$/i, "")}]]"`] : []),
     "---",
     "",
-    "# Требуется уточнение от пользователя",
+    "# Clarification Required",
     "",
-    "> [!question] Вопрос секретаря",
+    "> [!question] Secretary Question",
     ...params.question.split("\n").map((l) => `> ${l}`),
     "",
   ];
 
   if (params.options && params.options.length > 0) {
-    lines.push("## Варианты", "");
+    lines.push("## Options", "");
     for (const opt of params.options) {
       lines.push(`- [ ] ${opt}`);
     }
@@ -59,7 +59,7 @@ export function formatNeedsReviewNote(params: {
   }
 
   if (params.context) {
-    lines.push("## Контекст", "", params.context.trim(), "");
+    lines.push("## Context", "", params.context.trim(), "");
   }
 
   if (params.rawText) {

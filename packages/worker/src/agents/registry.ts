@@ -81,7 +81,7 @@ export class AgentRegistry {
       if (!adapter.capabilities.audio) {
         return {
           status: "error",
-          message: `Агент ${adapter.displayName} не поддерживает прямой ввод аудиофайлов в headless-режиме.`,
+          message: `Agent ${adapter.displayName} does not support direct audio file input in headless mode.`,
         };
       }
 
