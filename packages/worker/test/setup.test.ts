@@ -167,27 +167,61 @@ describe("@obs-companion/worker Linux auto-setup", () => {
     assert.equal(bashrcDisabled.trim(), "export FOO=bar");
   });
 
-  it("creates missing nested Android subdirectories when pushing plugin via omalauncher put", async () => {
+  it("creates missing nested Android subdirectories via `omalauncher ls` check so `put` never creates a stray file", async () => {
     const androidRoot = path.join(tmpDir, "android-storage");
     const androidVault = path.join(androidRoot, "lminta's mind");
-    await fs.mkdir(path.join(androidVault, ".obsidian"), { recursive: true });
+    await fs.mkdir(path.join(androidVault, ".obsidian/plugins"), { recursive: true });
+    // Simulate a stray file `obs-companion` left over by an older build
+    await fs.writeFile(path.join(androidVault, ".obsidian/plugins/obs-companion"), "stray", "utf8");
 
-    // Fake `omalauncher` CLI that fails on non-existent destination dirs (matching real behavior)
-    // and copies files/directories recursively into existing destinations.
+    // Fake `omalauncher` CLI matching REAL cp + ls JSON + rm semantics:
+    // putting a file to an existing dir's non-existent child creates a FILE (not a dir!).
     const fakeBin = path.join(tmpDir, "fake-omalauncher.sh");
     await fs.writeFile(
       fakeBin,
       `#!/usr/bin/env bash
 set -euo pipefail
 CMD="$1"; shift
+if [ "$CMD" = "ls" ]; then
+  TARGET="${androidRoot}/$1"
+  if [ ! -e "$TARGET" ]; then
+    echo "omalauncher: no $1" >&2
+    exit 1
+  fi
+  node -e '
+    const fs = require("fs");
+    const path = require("path");
+    const target = process.argv[1];
+    const st = fs.statSync(target);
+    if (!st.isDirectory()) {
+      console.log(JSON.stringify([{ name: path.basename(target), dir: false, size: st.size }]));
+    } else {
+      const items = fs.readdirSync(target, { withFileTypes: true }).map((e) => ({
+        name: e.name,
+        dir: e.isDirectory(),
+      }));
+      console.log(JSON.stringify(items));
+    }
+  ' "$TARGET"
+  exit 0
+fi
+if [ "$CMD" = "rm" ]; then
+  rm -rf "${androidRoot}/$1"
+  exit 0
+fi
 if [ "$CMD" = "put" ]; then
   SRC="$1"
   DEST="${androidRoot}/$2"
-  if [ ! -d "$DEST" ]; then
+  PARENT="$(dirname "$DEST")"
+  if [ ! -d "$PARENT" ]; then
     echo "omalauncher: no $2" >&2
     exit 1
   fi
-  cp -r "$SRC" "$DEST/"
+  if [ -d "$DEST" ]; then
+    cp -r "$SRC" "$DEST/"
+  else
+    cp -r "$SRC" "$DEST"
+  fi
   exit 0
 fi
 exit 1
@@ -204,6 +238,9 @@ exit 1
       path.join(fakeVault, ".obsidian/plugins/obs-companion"),
       path.join(fakeVault, ".obsidian/community-plugins.json"),
     );
+
+    const dirStat = await fs.stat(path.join(androidVault, ".obsidian/plugins/obs-companion"));
+    assert.equal(dirStat.isDirectory(), true);
 
     const pushedManifest = await fs.readFile(
       path.join(androidVault, ".obsidian/plugins/obs-companion/manifest.json"),
