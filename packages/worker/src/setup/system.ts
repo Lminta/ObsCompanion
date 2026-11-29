@@ -30,6 +30,7 @@ export interface WorkerServiceStatus {
 export interface ApplySetupInput {
   vaultPath: string;
   activeAgent: AgentId;
+  translateToEnglish?: boolean;
   autostart: boolean;
   startNow: boolean;
   host?: string;
@@ -174,6 +175,7 @@ export async function installAndConfigurePlugin(params: {
   workerUrl: string;
   workerToken: string;
   activeAgent: AgentId;
+  translateToEnglish?: boolean;
   googleDrive?: GoogleDriveCredentials | null;
 }): Promise<{ pluginDir: string; enabledInObsidian: boolean }> {
   const srcPluginDir = path.join(params.repoRoot, "packages/plugin");
@@ -206,6 +208,9 @@ export async function installAndConfigurePlugin(params: {
       typeof existingData.extraIgnorePatterns === "string" ? existingData.extraIgnorePatterns : "",
     ...existingData,
     activeAgent: params.activeAgent,
+    translateToEnglish:
+      params.translateToEnglish ??
+      (typeof existingData.translateToEnglish === "boolean" ? existingData.translateToEnglish : false),
     workerUrl: params.workerUrl,
     workerToken: params.workerToken,
     googleDrive: params.googleDrive ?? existingData.googleDrive ?? null,
@@ -443,6 +448,7 @@ export async function applyFullLinuxSetup(
     ...existingCfg,
     vaultPath,
     activeAgent: input.activeAgent,
+    translateToEnglish: input.translateToEnglish ?? existingCfg.translateToEnglish ?? false,
     host,
     port,
     binaries: {
@@ -470,6 +476,7 @@ export async function applyFullLinuxSetup(
     workerUrl,
     workerToken: config.authToken,
     activeAgent: config.activeAgent,
+    translateToEnglish: config.translateToEnglish,
     googleDrive: config.googleDrive ?? null,
   });
   steps.push({

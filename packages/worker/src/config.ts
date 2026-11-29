@@ -17,6 +17,7 @@ export interface WorkerConfig {
   port: number;
   authToken: string;
   activeAgent: AgentId;
+  translateToEnglish: boolean;
   agentTimeoutMs: number;
   binaries: WorkerAgentBinaries;
   pollIntervalSeconds: number;
@@ -37,6 +38,7 @@ export function createDefaultConfig(overrides: Partial<WorkerConfig> & { vaultPa
     port: overrides.port ?? 27182,
     authToken: overrides.authToken ?? crypto.randomBytes(24).toString("hex"),
     activeAgent: overrides.activeAgent ?? "antigravity",
+    translateToEnglish: overrides.translateToEnglish ?? false,
     agentTimeoutMs: overrides.agentTimeoutMs ?? 300_000,
     binaries: overrides.binaries ?? {},
     pollIntervalSeconds: overrides.pollIntervalSeconds ?? 45,

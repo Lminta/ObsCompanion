@@ -37,6 +37,8 @@ export interface CaptureRequest {
   agent?: AgentId;
   /** Optional clarification answer when continuing a previous needs_clarification turn. */
   clarificationAnswer?: string;
+  /** When true, instructs the agent to keep all notes in English and translate all input text to English. */
+  translateToEnglish?: boolean;
   /** Device identifier for audit trail and conflict attribution. */
   deviceId: string;
 }
@@ -107,6 +109,7 @@ export interface InboxItem {
   audioVaultPath?: string;
   audioMimeType?: string;
   preferredAgent?: AgentId;
+  translateToEnglish?: boolean;
 }
 
 /** Stored inside `.obs-companion/conflicts/<id>.json` when conflict occurs without local worker. */

@@ -308,6 +308,17 @@ export function renderSetupHtml(): string {
           <span class="slider"></span>
         </label>
       </div>
+
+      <div class="toggle-row">
+        <div class="toggle-label">
+          <span style="font-size:14px;">Translate all text to English</span>
+          <span class="hint">All notes are maintained strictly in English; turn off to keep the original language</span>
+        </div>
+        <label class="switch">
+          <input id="translateToEnglishToggle" type="checkbox" />
+          <span class="slider"></span>
+        </label>
+      </div>
     </section>
 
     <!-- 3. Google Drive -->
@@ -466,6 +477,7 @@ export function renderSetupHtml(): string {
       }
 
       $("autostartToggle").checked = data.service.autostartEnabled || !data.config;
+      $("translateToEnglishToggle").checked = Boolean(data.config && data.config.translateToEnglish);
       renderAgents(data.binaries);
       renderWorkerStatus(data.service);
       updateGDriveBadge();
@@ -548,6 +560,7 @@ export function renderSetupHtml(): string {
           body: JSON.stringify({
             vaultPath,
             activeAgent: state.activeAgent,
+            translateToEnglish: $("translateToEnglishToggle").checked,
             autostart: $("autostartToggle").checked,
             startNow: true,
             googleDrive: state.googleDrive,

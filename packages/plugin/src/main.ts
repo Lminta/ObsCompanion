@@ -280,6 +280,7 @@ export default class ObsCompanionPlugin extends Plugin {
             : undefined,
         agent: this.settings.activeAgent,
         clarificationAnswer,
+        translateToEnglish: this.settings.translateToEnglish,
         deviceId: this.settings.deviceId,
       };
 
@@ -336,6 +337,7 @@ export default class ObsCompanionPlugin extends Plugin {
       audioBytes: payload.audioBytes,
       audioMimeType: payload.audioMimeType,
       preferredAgent: this.settings.activeAgent,
+      translateToEnglish: this.settings.translateToEnglish,
     });
 
     if (this.settings.syncEnabled && this.settings.googleDrive?.refreshToken) {

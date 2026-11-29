@@ -102,6 +102,7 @@ export class AgentRegistry {
         request,
         customRules,
         audioFilePath: resolvedAudioPath,
+        translateToEnglish: request.translateToEnglish ?? this.config.translateToEnglish,
       });
 
       return await adapter.runSecretary({

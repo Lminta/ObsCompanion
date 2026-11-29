@@ -149,6 +149,21 @@ describe("@obs-companion/core utilities", () => {
     assert.match(sec, /ПОЛНЫЙ АВТОПИЛОТ/);
     assert.match(sec, /> \[!raw\]- Исходная запись/);
     assert.match(sec, /Задачи клади в Tasks\//);
+    assert.doesNotMatch(sec, /ENGLISH ONLY/);
+
+    const secEn = buildSecretaryPrompt({
+      request: {
+        id: "cap-2",
+        createdAt: "2026-11-29T20:00:00Z",
+        source: "text",
+        text: "Купить кофе и доделать план",
+        translateToEnglish: true,
+        deviceId: "linux-pc",
+      },
+    });
+    assert.match(secEn, /ENGLISH ONLY/);
+    assert.match(secEn, /All notes in this Obsidian vault are maintained strictly in English/);
+    assert.match(secEn, /> \[!raw\]- Raw input/);
 
     const merge = buildMergePrompt({
       id: "m-1",

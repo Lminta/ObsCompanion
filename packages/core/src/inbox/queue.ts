@@ -35,6 +35,7 @@ export class InboxQueue {
     audioBase64?: string;
     audioMimeType?: string;
     preferredAgent?: AgentId;
+    translateToEnglish?: boolean;
   }): Promise<{ item: InboxItem; jsonPath: string }> {
     const id = params.id ?? generateId("cap");
     const createdAt = new Date().toISOString();
@@ -61,6 +62,7 @@ export class InboxQueue {
       audioVaultPath,
       audioMimeType: params.audioMimeType,
       preferredAgent: params.preferredAgent,
+      translateToEnglish: params.translateToEnglish,
     };
 
     const jsonPath = joinVaultPath(INBOX_DIR, `${id}.json`);

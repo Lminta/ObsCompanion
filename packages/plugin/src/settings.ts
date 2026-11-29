@@ -6,6 +6,7 @@ import type ObsCompanionPlugin from "./main.ts";
 export interface ObsCompanionSettings {
   deviceId: string;
   activeAgent: AgentId;
+  translateToEnglish: boolean;
   workerUrl: string;
   workerToken: string;
   syncEnabled: boolean;
@@ -20,6 +21,7 @@ export function createDefaultSettings(): ObsCompanionSettings {
   return {
     deviceId: generateId(platformTag),
     activeAgent: "antigravity",
+    translateToEnglish: false,
     workerUrl: "http://127.0.0.1:27182",
     workerToken: "",
     syncEnabled: false,
@@ -62,6 +64,18 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
             this.plugin.settings.activeAgent = val as AgentId;
             await this.plugin.saveSettings();
           }),
+      );
+
+    new Setting(containerEl)
+      .setName("Translate all text to English")
+      .setDesc(
+        "Instructs the AI agent that all notes in this vault are kept in English and translates all input text (including voice transcripts and raw blocks) to English. Turn off to keep the original language.",
+      )
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.translateToEnglish).onChange(async (val) => {
+          this.plugin.settings.translateToEnglish = val;
+          await this.plugin.saveSettings();
+        }),
       );
 
     new Setting(containerEl)

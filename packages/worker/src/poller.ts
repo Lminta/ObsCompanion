@@ -166,6 +166,7 @@ export class WorkerRuntime {
                 }
               : undefined,
             agent: item.preferredAgent,
+            translateToEnglish: item.translateToEnglish ?? this.config.translateToEnglish,
             deviceId: item.deviceId,
           });
 

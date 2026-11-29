@@ -58,6 +58,7 @@ describe("@obs-companion/worker Linux auto-setup", () => {
       workerUrl: "http://127.0.0.1:27182",
       workerToken: "secret-abc",
       activeAgent: "antigravity",
+      translateToEnglish: true,
       googleDrive: {
         clientId: "cid",
         refreshToken: "rtok",
@@ -76,6 +77,7 @@ describe("@obs-companion/worker Linux auto-setup", () => {
     ) as Record<string, unknown>;
     assert.equal(data.workerToken, "secret-abc");
     assert.equal(data.activeAgent, "antigravity");
+    assert.equal(data.translateToEnglish, true);
     assert.equal(data.syncEnabled, true);
   });
 });
