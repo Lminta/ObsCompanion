@@ -234,6 +234,29 @@ export function createSetupRequestHandler(
       const result = await updateObsCompanion(opts.repoRoot, configPath, {
         restartSelf: Boolean(opts.embeddedInWorker),
       });
+
+      // In standalone `./setup.sh` mode, also respawn the setup server on the same port
+      // so the updated backend & HTML/JS actually take effect immediately!
+      if (!opts.embeddedInWorker) {
+        const currentPort = opts.getPort();
+        const cliJs = path.join(opts.repoRoot, "packages/worker/dist/cli.js");
+        result.restarting = true;
+        result.detail = `${result.detail} Reloading setup app...`;
+        const timer = setTimeout(() => {
+          const child = spawn(
+            "sh",
+            [
+              "-c",
+              `sleep 1; exec "${process.execPath}" "${cliJs}" setup --port ${currentPort} --no-open --config "${configPath}"`,
+            ],
+            { detached: true, stdio: "inherit" },
+          );
+          child.unref();
+          process.exit(0);
+        }, 500);
+        timer.unref();
+      }
+
       sendJson(res, 200, result);
       return true;
     }
@@ -370,9 +393,10 @@ export function createSetupRequestHandler(
 export async function runSetupApp(params: {
   repoRoot: string;
   configPath?: string;
+  port?: number;
   noOpen?: boolean;
 }): Promise<void> {
-  let port = 0;
+  let port = params.port ?? 0;
   const handleSetup = createSetupRequestHandler({
     repoRoot: params.repoRoot,
     configPath: params.configPath,
@@ -394,7 +418,7 @@ export async function runSetupApp(params: {
   });
 
   await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(port, "127.0.0.1", () => {
       const addr = server.address();
       port = typeof addr === "object" && addr ? addr.port : 0;
       resolve();

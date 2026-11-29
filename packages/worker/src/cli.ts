@@ -224,6 +224,7 @@ async function main(): Promise<void> {
     await runSetupApp({
       repoRoot,
       configPath,
+      port: flags.port ? Number(flags.port) : 0,
       noOpen: flags["no-open"] === "true",
     });
     return;

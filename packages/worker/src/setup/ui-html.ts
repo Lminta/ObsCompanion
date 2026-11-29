@@ -643,7 +643,21 @@ export function renderSetupHtml(): string {
         }
         showInfo("✓ " + data.detail);
         if (data.restarting) {
-          await new Promise((r) => setTimeout(r, 2500));
+          $("updateBtn").textContent = "Reloading...";
+          // Wait for the newly built process to come back up, then hard-reload the page
+          await new Promise((r) => setTimeout(r, 1800));
+          for (let i = 0; i < 30; i++) {
+            try {
+              const ping = await apiFetch("/api/state");
+              if (ping.ok) {
+                window.location.reload();
+                return;
+              }
+            } catch {}
+            await new Promise((r) => setTimeout(r, 500));
+          }
+          window.location.reload();
+          return;
         }
         await loadState();
       } catch (err) {
