@@ -456,28 +456,32 @@ export async function isProotAutostartEnabled(homeDir = os.homedir()): Promise<b
   }
 }
 
+export async function isSystemdUserAvailable(): Promise<boolean> {
+  try {
+    await execFileAsync("systemctl", ["--user", "show-environment"], { timeout: 3000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function getWorkerServiceStatus(
   workerUrl = "http://127.0.0.1:27182",
 ): Promise<WorkerServiceStatus> {
-  let systemdAvailable = false;
+  const systemdAvailable = await isSystemdUserAvailable();
   let autostartEnabled = false;
   let serviceActive = false;
 
-  try {
-    const { stdout } = await execFileAsync("systemctl", ["--user", "is-enabled", SERVICE_NAME], {
-      timeout: 3000,
-    });
-    systemdAvailable = true;
-    autostartEnabled = stdout.trim() === "enabled";
-  } catch (err) {
-    const code = (err as { code?: string | number }).code;
-    const stderr = String((err as { stderr?: string }).stderr ?? "");
-    if (code !== "ENOENT" && !stderr.includes("Failed to connect to bus")) {
-      systemdAvailable = true;
-    }
-  }
-
   if (systemdAvailable) {
+    try {
+      const { stdout } = await execFileAsync("systemctl", ["--user", "is-enabled", SERVICE_NAME], {
+        timeout: 3000,
+      });
+      autostartEnabled = stdout.trim() === "enabled";
+    } catch {
+      autostartEnabled = false;
+    }
+
     try {
       const { stdout } = await execFileAsync("systemctl", ["--user", "is-active", SERVICE_NAME], {
         timeout: 3000,
@@ -881,7 +885,7 @@ export async function applyFullLinuxSetup(
   }
 
   // Configure systemd autostart on desktop Linux, or PID-guarded shell autostart inside Omalauncher proot
-  try {
+  if (await isSystemdUserAvailable()) {
     const sysRes = await configureSystemdWorker({
       repoRoot,
       configPath,
@@ -894,7 +898,7 @@ export async function applyFullLinuxSetup(
       ok: true,
       detail: sysRes.detail,
     });
-  } catch {
+  } else {
     const prootRes = await configureProotAutostart({
       repoRoot,
       configPath,
