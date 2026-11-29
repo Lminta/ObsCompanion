@@ -167,7 +167,8 @@ async function listFilesRecursive(rootDir: string, prefix = ""): Promise<string[
  *
  * Uses only documented Omalauncher CLI primitives:
  *   - `omalauncher get <androidFolder> <stagingDir>`
- *   - `omalauncher put <localFile> <androidFolder[/subdir]>`
+ *   - `omalauncher ls <androidFolder[/subdir]>`
+ *   - `omalauncher put <file>... <androidFolder[/subdir]>`
  */
 export class OmalauncherFolderBridge {
   private readonly binary: string;
@@ -310,128 +311,59 @@ export class OmalauncherFolderBridge {
     return report;
   }
 
-  private readonly knownDirs = new Set<string>([""]);
-
-  /**
-   * Lists entries of a directory on Android via `omalauncher ls`.
-   * Returns parsed entries `[{ name, dir }]`, or null if the path does not exist.
-   */
-  private async listAndroidEntries(
-    relDir: string,
-  ): Promise<Array<{ name: string; dir: boolean }> | null> {
-    const norm = normalizeVaultPath(relDir);
-    const target = norm ? `${this.androidFolder}/${norm}` : this.androidFolder;
+  private async listAndroidEntries(target: string): Promise<Array<{ name: string; dir: boolean }>> {
     const res = await runCmd(this.binary, ["ls", target], 20_000);
-    if (res.code !== 0) return null;
+    if (res.code !== 0) {
+      throw new Error(`omalauncher ls failed for ${target}: ${(res.stderr || res.stdout).trim()}`);
+    }
     try {
-      const parsed = JSON.parse(res.stdout.trim()) as Array<{ name?: string; dir?: boolean }>;
-      if (!Array.isArray(parsed)) return null;
-      return parsed
-        .filter((e) => typeof e.name === "string")
-        .map((e) => ({ name: e.name!, dir: Boolean(e.dir) }));
+      const entries: Array<{ name: string; dir: boolean }> = JSON.parse(res.stdout);
+      if (Array.isArray(entries) && entries.every((entry) =>
+        entry && typeof entry.name === "string" && typeof entry.dir === "boolean"
+      )) return entries;
     } catch {
-      return null;
+      // An unreadable listing cannot establish a safe copy destination.
     }
+    throw new Error(`Invalid omalauncher directory listing for ${target}`);
   }
 
-  /** Checks whether `relPath` on Android is `"dir"`, `"file"`, or `"missing"`. */
-  private async getAndroidEntryKind(relPath: string): Promise<"dir" | "file" | "missing"> {
-    const norm = normalizeVaultPath(relPath);
-    if (!norm) return "dir";
-    if (this.knownDirs.has(norm)) return "dir";
-
-    const parent = dirnameVaultPath(norm);
-    const name = path.basename(norm);
-    const entries = await this.listAndroidEntries(parent);
-    if (!entries) return "missing";
-    const found = entries.find((e) => e.name === name);
-    if (!found) return "missing";
-    if (found.dir) {
-      this.knownDirs.add(norm);
-      return "dir";
-    }
-    return "file";
-  }
-
-  /**
-   * Pushes a single file to `<androidFolder>/<relPath>`, checking ancestor directories first
-   * via `omalauncher ls` so `omalauncher put` NEVER turns a missing directory name into a file
-   * (standard `cp` semantics).
-   */
-  private async putFileWithAutoParents(absFile: string, relPath: string): Promise<void> {
-    const norm = normalizeVaultPath(relPath);
-    const parentDir = dirnameVaultPath(norm);
-
-    if (!parentDir) {
-      const res = await runCmd(this.binary, ["put", absFile, this.androidFolder], 60_000);
-      if (res.code !== 0) {
-        throw new Error(`omalauncher put failed for ${norm}: ${(res.stderr || res.stdout).trim()}`);
+  private async putFiles(absFiles: string[], relDir: string): Promise<void> {
+    let target = this.androidFolder;
+    const segments = relDir ? relDir.split("/") : [];
+    for (const [i, name] of segments.entries()) {
+      const entries = await this.listAndroidEntries(target);
+      const entry = entries.find((entry) => entry.name === name);
+      if (entry?.dir) {
+        target = `${target}/${name}`;
+        continue;
       }
-      return;
-    }
-
-    const parentKind = await this.getAndroidEntryKind(parentDir);
-    if (parentKind === "dir") {
-      const res = await runCmd(
-        this.binary,
-        ["put", absFile, `${this.androidFolder}/${parentDir}`],
-        60_000,
-      );
-      if (res.code !== 0) {
-        throw new Error(`omalauncher put failed for ${norm}: ${(res.stderr || res.stdout).trim()}`);
-      }
-      return;
-    }
-
-    if (parentKind === "file") {
-      // Attempt cleanup of a stray file blocking directory creation (e.g. from an older build)
-      const rmRes = await runCmd(
-        this.binary,
-        ["rm", `${this.androidFolder}/${parentDir}`],
-        20_000,
-      );
-      if (rmRes.code !== 0) {
+      if (entry) {
         throw new Error(
-          `A stray file exists at '${this.androidFolder}/${parentDir}' blocking directory creation. Delete that file on Android and retry.`,
+          `Rename or move the file '${target}/${name}' in Android's Files app, then retry. This path must be a folder.`,
         );
       }
+
+      // Send the missing tree to a known directory because put follows cp semantics.
+      const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "obs-omalauncher-put-"));
+      try {
+        const stagedDir = path.join(tmpDir, ...segments.slice(i));
+        await fs.mkdir(stagedDir, { recursive: true });
+        for (const abs of absFiles) {
+          await fs.copyFile(abs, path.join(stagedDir, path.basename(abs)));
+        }
+        await this.put([path.join(tmpDir, name)], target);
+      } finally {
+        await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+      }
+      return;
     }
+    await this.put(absFiles, target);
+  }
 
-    // Find the deepest existing ancestor directory on Android
-    const segments = parentDir.split("/");
-    let existingDepth = 0;
-    for (let d = segments.length - 1; d >= 1; d--) {
-      const candidate = segments.slice(0, d).join("/");
-      if ((await this.getAndroidEntryKind(candidate)) === "dir") {
-        existingDepth = d;
-        break;
-      }
-    }
-
-    const existingPrefix = segments.slice(0, existingDepth).join("/");
-    const missingSubtree = segments.slice(existingDepth);
-    const targetDest = existingPrefix
-      ? `${this.androidFolder}/${existingPrefix}`
-      : this.androidFolder;
-
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "obs-omalauncher-put-"));
-    try {
-      const stagedDir = path.join(tmpDir, ...missingSubtree);
-      await fs.mkdir(stagedDir, { recursive: true });
-      await fs.copyFile(absFile, path.join(stagedDir, path.basename(norm)));
-
-      const topToPush = path.join(tmpDir, missingSubtree[0]);
-      const res = await runCmd(this.binary, ["put", topToPush, targetDest], 60_000);
-      if (res.code !== 0) {
-        throw new Error(`omalauncher put failed for ${norm}: ${(res.stderr || res.stdout).trim()}`);
-      }
-
-      // Mark newly created ancestor directories as known
-      for (let d = existingDepth + 1; d <= segments.length; d++) {
-        this.knownDirs.add(segments.slice(0, d).join("/"));
-      }
-    } finally {
-      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  private async put(sources: string[], target: string): Promise<void> {
+    const res = await runCmd(this.binary, ["put", ...sources, target], 60_000);
+    if (res.code !== 0) {
+      throw new Error(`omalauncher put failed for ${target}: ${(res.stderr || res.stdout).trim()}`);
     }
   }
 
@@ -461,7 +393,7 @@ export class OmalauncherFolderBridge {
 
       const absPath = this.vaultFs.resolvePath(relPath);
       try {
-        await this.putFileWithAutoParents(absPath, relPath);
+        await this.putFiles([absPath], dirnameVaultPath(relPath));
         state.files[relPath] = hash;
         report.pushedToAndroid.push(relPath);
       } catch (err) {
@@ -481,11 +413,18 @@ export class OmalauncherFolderBridge {
    * automatically creating `.obsidian/plugins/obs-companion` when missing.
    */
   async pushPluginToAndroid(localPluginDir: string, communityPluginsPath: string): Promise<void> {
-    for (const fileName of ["manifest.json", "main.js", "styles.css", "data.json"]) {
-      const abs = path.join(localPluginDir, fileName);
-      await this.putFileWithAutoParents(abs, `.obsidian/plugins/obs-companion/${fileName}`);
+    const pluginDir = ".obsidian/plugins/obs-companion";
+    const fileNames = ["manifest.json", "main.js", "styles.css", "data.json"];
+    await this.putFiles(fileNames.map((name) => path.join(localPluginDir, name)), pluginDir);
+
+    const target = `${this.androidFolder}/${pluginDir}`;
+    const entries = await this.listAndroidEntries(target);
+    for (const name of fileNames) {
+      if (!entries.some((entry) => entry.name === name && !entry.dir)) {
+        throw new Error(`Missing plugin file '${target}/${name}' after copying to Android`);
+      }
     }
-    await this.putFileWithAutoParents(communityPluginsPath, ".obsidian/community-plugins.json");
+    await this.putFiles([communityPluginsPath], ".obsidian");
   }
 }
 

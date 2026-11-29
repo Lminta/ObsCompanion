@@ -167,15 +167,14 @@ describe("@obs-companion/worker Linux auto-setup", () => {
     assert.equal(bashrcDisabled.trim(), "export FOO=bar");
   });
 
-  it("creates missing nested Android subdirectories via `omalauncher ls` check so `put` never creates a stray file", async () => {
+  it("preserves a blocking Android file and installs the plugin once it has been moved", async () => {
     const androidRoot = path.join(tmpDir, "android-storage");
     const androidVault = path.join(androidRoot, "lminta's mind");
     await fs.mkdir(path.join(androidVault, ".obsidian/plugins"), { recursive: true });
     // Simulate a stray file `obs-companion` left over by an older build
     await fs.writeFile(path.join(androidVault, ".obsidian/plugins/obs-companion"), "stray", "utf8");
 
-    // Fake `omalauncher` CLI matching REAL cp + ls JSON + rm semantics:
-    // putting a file to an existing dir's non-existent child creates a FILE (not a dir!).
+    // The Android CLI exposes cp-style put and JSON ls.
     const fakeBin = path.join(tmpDir, "fake-omalauncher.sh");
     await fs.writeFile(
       fakeBin,
@@ -188,39 +187,29 @@ if [ "$CMD" = "ls" ]; then
     echo "omalauncher: no $1" >&2
     exit 1
   fi
-  node -e '
+  exec env -u NODE_TEST_CONTEXT node -e '
     const fs = require("fs");
     const path = require("path");
     const target = process.argv[1];
     const st = fs.statSync(target);
     if (!st.isDirectory()) {
-      console.log(JSON.stringify([{ name: path.basename(target), dir: false, size: st.size }]));
+      fs.writeSync(1, JSON.stringify([{ name: path.basename(target), dir: false, size: st.size }]));
     } else {
       const items = fs.readdirSync(target, { withFileTypes: true }).map((e) => ({
         name: e.name,
         dir: e.isDirectory(),
       }));
-      console.log(JSON.stringify(items));
+      fs.writeSync(1, JSON.stringify(items));
     }
   ' "$TARGET"
   exit 0
 fi
-if [ "$CMD" = "rm" ]; then
-  rm -rf "${androidRoot}/$1"
-  exit 0
-fi
 if [ "$CMD" = "put" ]; then
-  SRC="$1"
-  DEST="${androidRoot}/$2"
-  PARENT="$(dirname "$DEST")"
-  if [ ! -d "$PARENT" ]; then
-    echo "omalauncher: no $2" >&2
-    exit 1
-  fi
+  DEST="${androidRoot}/\${!#}"
   if [ -d "$DEST" ]; then
-    cp -r "$SRC" "$DEST/"
+    cp -r "\${@:1:$#-1}" "$DEST/"
   else
-    cp -r "$SRC" "$DEST"
+    cp -r "\${@:1:$#-1}" "$DEST"
   fi
   exit 0
 fi
@@ -234,10 +223,17 @@ exit 1
       vaultFs: new NodeVaultFS(fakeVault),
     });
 
-    await bridge.pushPluginToAndroid(
+    const blockedPath = path.join(androidVault, ".obsidian/plugins/obs-companion");
+    const push = () => bridge.pushPluginToAndroid(
       path.join(fakeVault, ".obsidian/plugins/obs-companion"),
       path.join(fakeVault, ".obsidian/community-plugins.json"),
     );
+
+    await assert.rejects(push(), /Rename or move the file .*obs-companion/);
+    assert.equal(await fs.readFile(blockedPath, "utf8"), "stray");
+    await fs.rename(blockedPath, `${blockedPath}.misplaced`);
+    await push();
+    await push();
 
     const dirStat = await fs.stat(path.join(androidVault, ".obsidian/plugins/obs-companion"));
     assert.equal(dirStat.isDirectory(), true);

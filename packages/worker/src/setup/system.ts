@@ -655,8 +655,12 @@ export async function updateObsCompanion(
 
   // Refresh installed plugin files if worker.json is already configured
   let pluginRefreshed = false;
+  let pluginRefreshError = "";
   try {
-    const cfgRaw = await fs.readFile(configPath, "utf8");
+    const cfgRaw = await fs.readFile(configPath, "utf8").catch((err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT") return "{}";
+      throw err;
+    });
     const cfg = JSON.parse(cfgRaw) as Partial<WorkerConfig>;
     if (cfg.vaultPath) {
       const workerUrl = `http://${cfg.host === "0.0.0.0" ? "127.0.0.1" : cfg.host ?? "127.0.0.1"}:${cfg.port ?? 27182}`;
@@ -669,8 +673,6 @@ export async function updateObsCompanion(
         translateToEnglish: cfg.translateToEnglish,
         googleDrive: cfg.googleDrive ?? null,
       });
-      pluginRefreshed = true;
-
       if (cfg.omalauncher?.androidVaultFolder) {
         const bridge = new OmalauncherFolderBridge({
           config: cfg.omalauncher,
@@ -681,9 +683,10 @@ export async function updateObsCompanion(
           path.join(cfg.vaultPath, ".obsidian/community-plugins.json"),
         );
       }
+      pluginRefreshed = true;
     }
-  } catch {
-    // Worker not yet initialized; skip plugin refresh
+  } catch (err) {
+    pluginRefreshError = err instanceof Error ? err.message : String(err);
   }
 
   const restarting = Boolean(options?.restartSelf);
@@ -696,11 +699,13 @@ export async function updateObsCompanion(
     : `Already up to date (${afterHash}), rebuilt${pluginRefreshed ? " and refreshed plugin" : ""}.`;
 
   return {
-    ok: true,
+    ok: !pluginRefreshError,
     updated,
     beforeHash,
     afterHash,
-    detail: restarting ? `${summary} Restarting worker...` : summary,
+    detail: pluginRefreshError
+      ? `${summary} Plugin refresh failed: ${pluginRefreshError}`
+      : restarting ? `${summary} Restarting worker...` : summary,
     restarting,
   };
 }
