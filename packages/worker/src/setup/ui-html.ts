@@ -337,7 +337,7 @@ export function renderSetupHtml(): string {
       <div class="toggle-row">
         <div class="toggle-label">
           <span style="font-size:14px;">Translate all text to English</span>
-          <span class="hint">All notes are maintained strictly in English; turn off to keep the original language</span>
+          <span class="hint">Structured notes are kept in English (Raw input stays verbatim as-is); turn off to keep original language</span>
         </div>
         <label class="switch">
           <input id="translateToEnglishToggle" type="checkbox" />

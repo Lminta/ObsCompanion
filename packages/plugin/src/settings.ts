@@ -69,7 +69,7 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Translate all text to English")
       .setDesc(
-        "Instructs the AI agent that all notes in this vault are kept in English and translates all input text (including voice transcripts and raw blocks) to English. Turn off to keep the original language.",
+        "Instructs the AI agent to write all structured notes, titles, and tags in English while keeping the collapsed Raw input block verbatim in its original language. Turn off to keep the original language everywhere.",
       )
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.translateToEnglish).onChange(async (val) => {

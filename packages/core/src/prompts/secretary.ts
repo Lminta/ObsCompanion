@@ -27,10 +27,10 @@ export function buildSecretaryPrompt(opts: SecretaryPromptOptions): string {
     "",
     ...(translateToEnglish
       ? [
-          "## Language Policy: ENGLISH ONLY (Translate all text to English)",
-          "- **All notes in this Obsidian vault are maintained strictly in English.**",
-          "- Translate **all text** from the user's input (text or voice) into clear, natural **English** — including file names, headings, structured content, action items, YAML frontmatter tags, the collapsed raw block (`> [!raw]- Raw input`), summary, and any clarification question.",
-          "- Preserve the full meaning, details, and nuance of the original input when translating.",
+          "## Language Policy: ENGLISH NOTES (Keep Raw Input Verbatim)",
+          "- **All structured notes in this Obsidian vault are maintained strictly in English.**",
+          "- Translate the file name, headings, structured content, action items, YAML frontmatter tags, summary, and any clarification question into clear, natural **English**.",
+          "- **IMPORTANT EXCEPTION**: Do **NOT** translate the collapsed `> [!raw]- Raw input` block! Always preserve the user's exact verbatim original text (or verbatim voice transcript in the original spoken language) inside `> [!raw]- Raw input` as-is.",
           "",
         ]
       : [
@@ -45,14 +45,10 @@ export function buildSecretaryPrompt(opts: SecretaryPromptOptions): string {
     "   - YAML frontmatter with `tags` (reuse existing tags from the vault to avoid duplicates), `created`, and `source`.",
     "   - Clear structured content (headings, bullet points, `- [ ]` checkboxes for action items/tasks, key takeaways).",
     "   - Insert relevant `[[wikilinks]]` to genuinely existing notes in the vault (verify that target notes exist).",
-    translateToEnglish
-      ? "   - **REQUIRED**: preserve the full raw input (translated to English) at the bottom of the note inside a collapsed callout block:"
-      : "   - **REQUIRED**: preserve the verbatim raw input (or verbatim voice transcript) at the bottom of the note inside a collapsed callout block:",
+    "   - **REQUIRED**: preserve the exact verbatim raw input (or verbatim voice transcript in its original spoken language, NEVER translated or rewritten) at the bottom of the note inside a collapsed callout block:",
     "     ```markdown",
     `     ${rawCalloutHeader}`,
-    translateToEnglish
-      ? "     > <full raw input / voice transcript translated to English>"
-      : "     > <verbatim original text or full voice transcript>",
+    "     > <verbatim original text or verbatim original-language voice transcript, untouched>",
     "     ```",
     `   - When appending to an existing note, add the new structured section and attach a collapsed \`${rawCalloutHeader} (<date>)\` block without removing previous content.`,
     `4. Never edit or delete files inside \`${OBS_COMPANION_DIR}/\` or \`.obsidian/\`.`,
@@ -80,12 +76,10 @@ export function buildSecretaryPrompt(opts: SecretaryPromptOptions): string {
     sections.push(
       "",
       "### Voice Recording",
+      `Listen to and verbatim-transcribe the audio file in its original spoken language: \`${audioFilePath}\`.`,
       translateToEnglish
-        ? `Listen to and transcribe the audio file \`${audioFilePath}\`, then translate all text into natural English.`
-        : `Listen to and verbatim-transcribe the audio file: \`${audioFilePath}\`.`,
-      translateToEnglish
-        ? `Put the full English-translated transcript inside the collapsed block \`${rawCalloutHeader}\`, and write the structured English note above it.`
-        : `Put the verbatim transcript inside the collapsed block \`${rawCalloutHeader}\`, and write the structured note above it.`,
+        ? `Put the untouched verbatim original-language transcript inside the collapsed block \`${rawCalloutHeader}\` (do NOT translate it), and write the structured note above it in English.`
+        : `Put the untouched verbatim transcript inside the collapsed block \`${rawCalloutHeader}\`, and write the structured note above it.`,
     );
   }
 

@@ -149,7 +149,7 @@ describe("@obs-companion/core utilities", () => {
     assert.match(sec, /FULL AUTOPILOT/);
     assert.match(sec, /> \[!raw\]- Raw input/);
     assert.match(sec, /Place tasks in Tasks\//);
-    assert.doesNotMatch(sec, /ENGLISH ONLY/);
+    assert.doesNotMatch(sec, /ENGLISH NOTES/);
 
     const secEn = buildSecretaryPrompt({
       request: {
@@ -161,8 +161,9 @@ describe("@obs-companion/core utilities", () => {
         deviceId: "linux-pc",
       },
     });
-    assert.match(secEn, /ENGLISH ONLY/);
-    assert.match(secEn, /All notes in this Obsidian vault are maintained strictly in English/);
+    assert.match(secEn, /ENGLISH NOTES/);
+    assert.match(secEn, /All structured notes in this Obsidian vault are maintained strictly in English/);
+    assert.match(secEn, /Do \*\*NOT\*\* translate the collapsed `> \[!raw\]- Raw input` block/);
     assert.match(secEn, /> \[!raw\]- Raw input/);
 
     const merge = buildMergePrompt({
