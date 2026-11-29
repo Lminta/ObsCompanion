@@ -4,8 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
+  configureProotAutostart,
   discoverObsidianVaults,
   installAndConfigurePlugin,
+  isProotAutostartEnabled,
 } from "../src/setup/system.ts";
 import {
   archiveProcessedOmalauncherShare,
@@ -114,5 +116,48 @@ describe("@obs-companion/worker Linux auto-setup", () => {
 
     await archiveProcessedOmalauncherShare(shares[0].absPath, dlDir);
     assert.equal((await listPendingOmalauncherShares(dlDir)).length, 0);
+  });
+
+  it("configures and disables idempotent proot autostart without duplicating hooks", async () => {
+    const fakeHome = path.join(tmpDir, "fake-home");
+    await fs.mkdir(fakeHome, { recursive: true });
+    await fs.writeFile(path.join(fakeHome, ".bashrc"), "export FOO=bar\n", "utf8");
+
+    const cfgPath = path.join(fakeHome, ".config/obs-companion/worker.json");
+
+    // Enable twice -> idempotent
+    await configureProotAutostart({
+      repoRoot: fakeRepo,
+      configPath: cfgPath,
+      autostart: true,
+      startNow: false,
+      homeDir: fakeHome,
+    });
+    const res2 = await configureProotAutostart({
+      repoRoot: fakeRepo,
+      configPath: cfgPath,
+      autostart: true,
+      startNow: false,
+      homeDir: fakeHome,
+    });
+
+    assert.equal(await isProotAutostartEnabled(fakeHome), true);
+    const bashrcEnabled = await fs.readFile(path.join(fakeHome, ".bashrc"), "utf8");
+    assert.equal(bashrcEnabled.match(/>>> obs-companion autostart >>>/g)?.length, 1);
+    assert.match(bashrcEnabled, /export FOO=bar/);
+    const scriptContent = await fs.readFile(res2.scriptPath, "utf8");
+    assert.match(scriptContent, /worker\.pid/);
+
+    // Disable -> removes hook cleanly, preserves original .bashrc
+    await configureProotAutostart({
+      repoRoot: fakeRepo,
+      configPath: cfgPath,
+      autostart: false,
+      startNow: false,
+      homeDir: fakeHome,
+    });
+    assert.equal(await isProotAutostartEnabled(fakeHome), false);
+    const bashrcDisabled = await fs.readFile(path.join(fakeHome, ".bashrc"), "utf8");
+    assert.equal(bashrcDisabled.trim(), "export FOO=bar");
   });
 });

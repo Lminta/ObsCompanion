@@ -8,6 +8,14 @@ INSTALL_DIR="${OBS_COMPANION_DIR:-$HOME/.local/share/obs-companion}"
 
 echo "✦ Installing ObsCompanion into $INSTALL_DIR..."
 
+run_sudo() {
+  if [ -r /dev/tty ]; then
+    sudo "$@" </dev/tty
+  else
+    sudo "$@"
+  fi
+}
+
 install_pkg() {
   local pkg="$1"
   if [ "$(id -u)" -eq 0 ]; then
@@ -22,11 +30,11 @@ install_pkg() {
     fi
   else
     if command -v pacman >/dev/null 2>&1; then
-      sudo pacman -Sy --noconfirm --needed "$pkg"
+      run_sudo pacman -Sy --noconfirm --needed "$pkg"
     elif command -v apt-get >/dev/null 2>&1; then
-      sudo apt-get update && sudo apt-get install -y "$pkg"
+      run_sudo apt-get update && run_sudo apt-get install -y "$pkg"
     elif command -v dnf >/dev/null 2>&1; then
-      sudo dnf install -y "$pkg"
+      run_sudo dnf install -y "$pkg"
     else
       return 1
     fi
@@ -67,4 +75,8 @@ npm install --no-audit --no-fund
 npm run build
 
 echo "→ Launching ObsCompanion setup window..."
-exec "$INSTALL_DIR/setup.sh"
+if [ -r /dev/tty ]; then
+  exec "$INSTALL_DIR/setup.sh" </dev/tty
+else
+  exec "$INSTALL_DIR/setup.sh"
+fi

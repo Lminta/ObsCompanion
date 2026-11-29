@@ -345,6 +345,116 @@ function buildServicePathEnv(): string {
 }
 
 const SERVICE_NAME = "obs-companion-worker.service";
+const PROOT_AUTOSTART_BEGIN = "# >>> obs-companion autostart >>>";
+const PROOT_AUTOSTART_END = "# <<< obs-companion autostart <<<";
+
+function prootStateDir(home = os.homedir()): string {
+  return path.join(home, ".local/state/obs-companion");
+}
+
+function prootEnsureScriptPath(home = os.homedir()): string {
+  return path.join(home, ".local/bin/obs-companion-ensure-running.sh");
+}
+
+function updateMarkedBlock(content: string, enabled: boolean, blockBody: string): string {
+  const regex = new RegExp(
+    `\\n?${PROOT_AUTOSTART_BEGIN}[\\s\\S]*?${PROOT_AUTOSTART_END}\\n?`,
+    "g",
+  );
+  const stripped = content.replace(regex, "\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+  if (!enabled) {
+    return stripped ? `${stripped}\n` : "";
+  }
+  const block = `${PROOT_AUTOSTART_BEGIN}\n${blockBody}\n${PROOT_AUTOSTART_END}\n`;
+  return stripped ? `${stripped}\n\n${block}` : block;
+}
+
+/**
+ * Configures idempotent autostart for non-systemd Linux environments (such as Omalauncher Arch proot).
+ * Writes a lightweight PID-guarded launcher script and hooks it into ~/.bashrc and ~/.profile
+ * (and ~/.zshrc if present) so the worker automatically comes back up after a tablet reboot.
+ */
+export async function configureProotAutostart(params: {
+  repoRoot: string;
+  configPath: string;
+  autostart: boolean;
+  startNow: boolean;
+  homeDir?: string;
+}): Promise<{ detail: string; scriptPath: string }> {
+  const home = params.homeDir ?? os.homedir();
+  const stateDir = prootStateDir(home);
+  const pidFile = path.join(stateDir, "worker.pid");
+  const logFile = path.join(stateDir, "worker.log");
+  const scriptPath = prootEnsureScriptPath(home);
+  const cliJs = path.join(params.repoRoot, "packages/worker/dist/cli.js");
+  const pathEnv = buildServicePathEnv();
+
+  await fs.mkdir(path.dirname(scriptPath), { recursive: true });
+  await fs.mkdir(stateDir, { recursive: true });
+
+  const script = `#!/usr/bin/env bash
+set -euo pipefail
+export PATH="${pathEnv}"
+PID_FILE="${pidFile}"
+LOG_FILE="${logFile}"
+
+if [ -f "$PID_FILE" ]; then
+  OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
+  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+    exit 0
+  fi
+fi
+
+mkdir -p "$(dirname "$PID_FILE")"
+nohup "${process.execPath}" "${cliJs}" start --config "${params.configPath}" >>"$LOG_FILE" 2>&1 </dev/null &
+echo $! > "$PID_FILE"
+`;
+
+  await fs.writeFile(scriptPath, script, { encoding: "utf8", mode: 0o755 });
+
+  const hookLine = `[ -x "${scriptPath}" ] && "${scriptPath}" >/dev/null 2>&1 || true`;
+  const rcTargets = [path.join(home, ".bashrc"), path.join(home, ".profile")];
+  const zshrc = path.join(home, ".zshrc");
+  if (await fs.stat(zshrc).then(() => true).catch(() => false)) {
+    rcTargets.push(zshrc);
+  }
+
+  for (const rcPath of rcTargets) {
+    let existing = "";
+    try {
+      existing = await fs.readFile(rcPath, "utf8");
+    } catch {
+      // Create file if absent for .bashrc/.profile
+    }
+    const updated = updateMarkedBlock(existing, params.autostart, hookLine);
+    await fs.writeFile(rcPath, updated, "utf8");
+  }
+
+  if (params.startNow || params.autostart) {
+    // Only spawn if not running inside a test with a custom homeDir
+    if (!params.homeDir) {
+      await execFileAsync(scriptPath, [], { timeout: 10_000 }).catch(() => {});
+    }
+  } else if (!params.homeDir) {
+    await stopWorkerManual();
+  }
+
+  return {
+    scriptPath,
+    detail: params.autostart
+      ? "Автостарт настроен для proot/Omalauncher (~/.bashrc, ~/.profile) и воркер запущен"
+      : "Автостарт proot/Omalauncher отключён (ручной режим)",
+  };
+}
+
+export async function isProotAutostartEnabled(homeDir = os.homedir()): Promise<boolean> {
+  try {
+    const bashrc = await fs.readFile(path.join(homeDir, ".bashrc"), "utf8");
+    return bashrc.includes(PROOT_AUTOSTART_BEGIN);
+  } catch {
+    return false;
+  }
+}
 
 export async function getWorkerServiceStatus(
   workerUrl = "http://127.0.0.1:27182",
@@ -361,7 +471,8 @@ export async function getWorkerServiceStatus(
     autostartEnabled = stdout.trim() === "enabled";
   } catch (err) {
     const code = (err as { code?: string | number }).code;
-    if (code !== "ENOENT") {
+    const stderr = String((err as { stderr?: string }).stderr ?? "");
+    if (code !== "ENOENT" && !stderr.includes("Failed to connect to bus")) {
       systemdAvailable = true;
     }
   }
@@ -375,6 +486,8 @@ export async function getWorkerServiceStatus(
     } catch {
       serviceActive = false;
     }
+  } else {
+    autostartEnabled = await isProotAutostartEnabled();
   }
 
   let httpAlive = false;
@@ -452,7 +565,12 @@ export async function startWorkerManual(repoRoot: string, configPath: string): P
     await execFileAsync("systemctl", ["--user", "restart", SERVICE_NAME], { timeout: 10_000 });
     return;
   } catch {
-    // Fallback for environments without systemd user session (e.g. proot)
+    // Fallback for environments without systemd user session (e.g. Omalauncher proot)
+    const ensureScript = prootEnsureScriptPath();
+    if (await fs.stat(ensureScript).then(() => true).catch(() => false)) {
+      await execFileAsync(ensureScript, [], { timeout: 10_000 });
+      return;
+    }
     const cliJs = path.join(repoRoot, "packages/worker/dist/cli.js");
     const child = spawn(process.execPath, [cliJs, "start", "--config", configPath], {
       detached: true,
@@ -466,6 +584,17 @@ export async function stopWorkerManual(): Promise<void> {
   await execFileAsync("systemctl", ["--user", "stop", SERVICE_NAME], { timeout: 10_000 }).catch(
     () => {},
   );
+  // Also stop PID-tracked proot worker if present
+  const pidFile = path.join(prootStateDir(), "worker.pid");
+  try {
+    const pid = Number((await fs.readFile(pidFile, "utf8")).trim());
+    if (Number.isInteger(pid) && pid > 1) {
+      process.kill(pid, "SIGTERM");
+    }
+    await fs.unlink(pidFile).catch(() => {});
+  } catch {
+    // Not running via pid file
+  }
 }
 
 const APP_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
@@ -620,7 +749,7 @@ export async function applyFullLinuxSetup(
     }
   }
 
-  // Configure systemd autostart or manual launch
+  // Configure systemd autostart on desktop Linux, or PID-guarded shell autostart inside Omalauncher proot
   try {
     const sysRes = await configureSystemdWorker({
       repoRoot,
@@ -634,16 +763,18 @@ export async function applyFullLinuxSetup(
       ok: true,
       detail: sysRes.detail,
     });
-  } catch (err) {
-    // Fallback when systemd user bus isn't available (e.g., containers/proot)
-    if (input.startNow || input.autostart) {
-      await startWorkerManual(repoRoot, configPath);
-    }
+  } catch {
+    const prootRes = await configureProotAutostart({
+      repoRoot,
+      configPath,
+      autostart: input.autostart,
+      startNow: input.startNow,
+    });
     steps.push({
       id: "worker-service",
       label: "Служба воркера",
       ok: true,
-      detail: `systemd недоступен (${err instanceof Error ? err.message : String(err)}) — воркер запущен напрямую`,
+      detail: prootRes.detail,
     });
   }
 
