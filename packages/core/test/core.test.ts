@@ -147,6 +147,7 @@ describe("@obs-companion/core utilities", () => {
       customRules: "Place tasks in Tasks/",
     });
     assert.match(sec, /FULL AUTOPILOT/);
+    assert.match(sec, /Proactive Vault Maintenance/);
     assert.match(sec, /> \[!raw\]- Raw input/);
     assert.match(sec, /Place tasks in Tasks\//);
     assert.doesNotMatch(sec, /ENGLISH NOTES/);

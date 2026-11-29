@@ -40,7 +40,7 @@ export function buildSecretaryPrompt(opts: SecretaryPromptOptions): string {
         ]),
     "## Workflow",
     "1. Inspect the folder structure, existing tags, and related notes in the vault (ignore hidden folders `.obsidian/`, `.obs-companion/`, `.git/`, `.trash/`).",
-    "2. If the input belongs to an existing note (e.g. a task list, active project, or daily note), append/update it cleanly. Otherwise, create a new note in the most appropriate folder (or create a logical folder if the vault is still empty).",
+    "2. If the input belongs to an existing note (e.g. a task list, active project, or daily note), append/update it cleanly. Otherwise, create a new note in the most appropriate semantic folder (e.g. `Projects/`, `Tasks/`, `Ideas/`, `Notes/`, `Daily/`, or a new topic folder — avoid dumping categorized notes into a generic `Inbox/`).",
     "3. Format the note cleanly in Obsidian style:",
     "   - YAML frontmatter with `tags` (reuse existing tags from the vault to avoid duplicates), `created`, and `source`.",
     "   - Clear structured content (headings, bullet points, `- [ ]` checkboxes for action items/tasks, key takeaways).",
@@ -51,7 +51,11 @@ export function buildSecretaryPrompt(opts: SecretaryPromptOptions): string {
     "     > <verbatim original text or verbatim original-language voice transcript, untouched>",
     "     ```",
     `   - When appending to an existing note, add the new structured section and attach a collapsed \`${rawCalloutHeader} (<date>)\` block without removing previous content.`,
-    `4. Never edit or delete files inside \`${OBS_COMPANION_DIR}/\` or \`.obsidian/\`.`,
+    "4. **Proactive Vault Maintenance & Organization**:",
+    "   - **Update related existing notes** whenever the context of the new input implies an update or when doing so naturally improves the vault (e.g., adding reciprocal `[[wikilinks]]`, updating a project/index/MOC note, marking tasks done, or reflecting new decisions/status).",
+    "   - **Reorganize freely**: do not hesitate to move notes into more fitting folders (or split emerging topics into new folders), refine/normalize tags across related notes, and improve structure as the vault evolves.",
+    "   - Whenever you move or rename a note, update any affected `[[wikilinks]]` if needed, and **never discard existing user content or `> [!raw]- Raw input` blocks**.",
+    `5. Never edit or delete files inside \`${OBS_COMPANION_DIR}/\` or \`.obsidian/\`.`,
     "",
   ];
 
