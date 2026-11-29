@@ -588,13 +588,144 @@ export async function stopWorkerManual(): Promise<void> {
   const pidFile = path.join(prootStateDir(), "worker.pid");
   try {
     const pid = Number((await fs.readFile(pidFile, "utf8")).trim());
-    if (Number.isInteger(pid) && pid > 1) {
+    if (Number.isInteger(pid) && pid > 1 && pid !== process.pid) {
       process.kill(pid, "SIGTERM");
     }
     await fs.unlink(pidFile).catch(() => {});
   } catch {
     // Not running via pid file
   }
+}
+
+export interface UpdateResult {
+  ok: boolean;
+  updated: boolean;
+  beforeHash: string;
+  afterHash: string;
+  detail: string;
+  restarting: boolean;
+}
+
+/**
+ * Pulls latest changes from GitHub (`git pull --ff-only`), rebuilds all packages,
+ * refreshes the Obsidian plugin files in the configured vault (and Omalauncher Android vault),
+ * and schedules a worker restart.
+ */
+export async function updateObsCompanion(
+  repoRoot: string,
+  configPath = defaultConfigPath(),
+  options?: { restartSelf?: boolean },
+): Promise<UpdateResult> {
+  const env = { ...process.env, PATH: buildServicePathEnv() };
+  const gitBin = (await resolveBinaryPath("git")) ?? "git";
+  const npmBin = (await resolveBinaryPath("npm")) ?? "npm";
+
+  const beforeRes = await execFileAsync(gitBin, ["-C", repoRoot, "rev-parse", "--short", "HEAD"], {
+    timeout: 10_000,
+    env,
+  });
+  const beforeHash = beforeRes.stdout.trim();
+
+  await execFileAsync(gitBin, ["-C", repoRoot, "pull", "--ff-only"], {
+    timeout: 60_000,
+    env,
+  });
+
+  const afterRes = await execFileAsync(gitBin, ["-C", repoRoot, "rev-parse", "--short", "HEAD"], {
+    timeout: 10_000,
+    env,
+  });
+  const afterHash = afterRes.stdout.trim();
+  const updated = beforeHash !== afterHash;
+
+  await execFileAsync(npmBin, ["install", "--no-audit", "--no-fund"], {
+    cwd: repoRoot,
+    timeout: 180_000,
+    env,
+  });
+  await execFileAsync(npmBin, ["run", "build"], {
+    cwd: repoRoot,
+    timeout: 180_000,
+    env,
+  });
+
+  // Refresh installed plugin files if worker.json is already configured
+  let pluginRefreshed = false;
+  try {
+    const cfgRaw = await fs.readFile(configPath, "utf8");
+    const cfg = JSON.parse(cfgRaw) as Partial<WorkerConfig>;
+    if (cfg.vaultPath) {
+      const workerUrl = `http://${cfg.host === "0.0.0.0" ? "127.0.0.1" : cfg.host ?? "127.0.0.1"}:${cfg.port ?? 27182}`;
+      const pluginRes = await installAndConfigurePlugin({
+        repoRoot,
+        vaultPath: cfg.vaultPath,
+        workerUrl,
+        workerToken: cfg.authToken ?? "",
+        activeAgent: cfg.activeAgent ?? "antigravity",
+        translateToEnglish: cfg.translateToEnglish,
+        googleDrive: cfg.googleDrive ?? null,
+      });
+      pluginRefreshed = true;
+
+      if (cfg.omalauncher?.androidVaultFolder) {
+        const bridge = new OmalauncherFolderBridge({
+          config: cfg.omalauncher,
+          vaultFs: new NodeVaultFS(cfg.vaultPath),
+        });
+        await bridge.pushPluginToAndroid(
+          pluginRes.pluginDir,
+          path.join(cfg.vaultPath, ".obsidian/community-plugins.json"),
+        );
+      }
+    }
+  } catch {
+    // Worker not yet initialized; skip plugin refresh
+  }
+
+  const restarting = Boolean(options?.restartSelf);
+  if (restarting) {
+    scheduleWorkerRestart(repoRoot, configPath);
+  }
+
+  const summary = updated
+    ? `Updated ${beforeHash} → ${afterHash}, rebuilt${pluginRefreshed ? ", refreshed plugin" : ""}.`
+    : `Already up to date (${afterHash}), rebuilt${pluginRefreshed ? " and refreshed plugin" : ""}.`;
+
+  return {
+    ok: true,
+    updated,
+    beforeHash,
+    afterHash,
+    detail: restarting ? `${summary} Restarting worker...` : summary,
+    restarting,
+  };
+}
+
+/** Schedules a clean worker restart 600ms from now so the HTTP response finishes first. */
+export function scheduleWorkerRestart(repoRoot: string, configPath = defaultConfigPath()): void {
+  const timer = setTimeout(async () => {
+    try {
+      await execFileAsync("systemctl", ["--user", "restart", SERVICE_NAME], { timeout: 10_000 });
+      return;
+    } catch {
+      // Non-systemd / Omalauncher proot self-restart: spawn new detached worker, then exit
+      const cliJs = path.join(repoRoot, "packages/worker/dist/cli.js");
+      const pidFile = path.join(prootStateDir(), "worker.pid");
+      const logFile = path.join(prootStateDir(), "worker.log");
+      await fs.mkdir(prootStateDir(), { recursive: true }).catch(() => {});
+      const child = spawn(
+        "sh",
+        [
+          "-c",
+          `sleep 1; nohup "${process.execPath}" "${cliJs}" start --config "${configPath}" >>"${logFile}" 2>&1 </dev/null & echo $! > "${pidFile}"`,
+        ],
+        { detached: true, stdio: "ignore" },
+      );
+      child.unref();
+      process.exit(0);
+    }
+  }, 600);
+  timer.unref();
 }
 
 const APP_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">

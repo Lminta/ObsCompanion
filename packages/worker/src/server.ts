@@ -5,6 +5,7 @@ import type {
   WorkerHealthResponse,
 } from "@obs-companion/core";
 import type { WorkerRuntime } from "./poller.ts";
+import { createSetupRequestHandler } from "./setup/server.ts";
 
 const WORKER_VERSION = "0.1.0";
 const MAX_BODY_BYTES = 50 * 1024 * 1024; // 50 MB for voice recordings
@@ -41,10 +42,24 @@ function isAuthorized(req: http.IncomingMessage, expectedToken: string): boolean
   return header === `Bearer ${expectedToken}`;
 }
 
-export function createWorkerServer(runtime: WorkerRuntime): http.Server {
-  return http.createServer(async (req, res) => {
+export function createWorkerServer(
+  runtime: WorkerRuntime,
+  options?: { repoRoot?: string },
+): http.Server {
+  let boundPort = runtime.config.port;
+  const setupHandler = options?.repoRoot
+    ? createSetupRequestHandler({
+        repoRoot: options.repoRoot,
+        configPath: runtime.configPath,
+        getPort: () => boundPort,
+        authToken: runtime.config.authToken,
+        embeddedInWorker: true,
+      })
+    : null;
+
+  const server = http.createServer(async (req, res) => {
     const method = req.method ?? "GET";
-    const url = new URL(req.url ?? "/", "http://localhost");
+    const url = new URL(req.url ?? "/", `http://127.0.0.1:${boundPort || 80}`);
 
     if (method === "OPTIONS") {
       res.writeHead(204, {
@@ -68,6 +83,10 @@ export function createWorkerServer(runtime: WorkerRuntime): http.Server {
           syncEnabled: Boolean(runtime.syncEngine),
         };
         sendJson(res, 200, body);
+        return;
+      }
+
+      if (setupHandler && (await setupHandler(req, res, url))) {
         return;
       }
 
@@ -114,4 +133,13 @@ export function createWorkerServer(runtime: WorkerRuntime): http.Server {
       sendJson(res, 500, { status: "error", message });
     }
   });
+
+  server.on("listening", () => {
+    const addr = server.address();
+    if (typeof addr === "object" && addr) {
+      boundPort = addr.port;
+    }
+  });
+
+  return server;
 }

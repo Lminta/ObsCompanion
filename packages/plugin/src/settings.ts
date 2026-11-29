@@ -46,6 +46,20 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
 
     containerEl.createEl("h2", { text: "ObsCompanion — AI Secretary & Sync" });
 
+    new Setting(containerEl)
+      .setName("Setup & Update GUI")
+      .setDesc(
+        "Open the ObsCompanion web GUI hosted by your local worker to configure vault, Google Drive, autostart, or update ObsCompanion in one click.",
+      )
+      .addButton((btn) =>
+        btn
+          .setButtonText("Open Setup GUI")
+          .setCta()
+          .onClick(async () => {
+            await this.plugin.openSetupGui();
+          }),
+      );
+
     // ── Agent & Local Worker ──────────────────────────────────────────────────
     containerEl.createEl("h3", { text: "AI Agent & Local Worker" });
 

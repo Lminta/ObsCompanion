@@ -178,10 +178,12 @@ async function runOAuthGoogleDrive(flags: Record<string, string>, configPath: st
 }
 
 async function runStart(configPath: string): Promise<void> {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const repoRoot = path.resolve(here, "../../..");
   const config = await loadWorkerConfig(configPath);
   const registry = new AgentRegistry(config);
   const runtime = new WorkerRuntime({ config, configPath, registry });
-  const server = createWorkerServer(runtime);
+  const server = createWorkerServer(runtime, { repoRoot });
 
   const agents = await registry.listDescriptors();
   console.log("[obs-worker] Vault:", config.vaultPath);

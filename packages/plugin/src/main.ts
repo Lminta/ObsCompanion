@@ -100,6 +100,14 @@ export default class ObsCompanionPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: "open-setup-gui",
+      name: "Open Setup & Update GUI",
+      callback: () => {
+        void this.openSetupGui();
+      },
+    });
+
     // URI handler: obsidian://obs-companion-capture (for Android shortcuts & Linux hotkeys)
     this.registerObsidianProtocolHandler("obs-companion-capture", () => {
       void this.openCaptureModal();
@@ -167,6 +175,22 @@ export default class ObsCompanionPlugin extends Plugin {
     if (file instanceof TFile) {
       await this.app.workspace.getLeaf(false).openFile(file);
     }
+  }
+
+  async openSetupGui(): Promise<void> {
+    const base = this.settings.workerUrl.replace(/\/+$/, "");
+    if (!base) {
+      new Notice("Worker URL is not configured.");
+      return;
+    }
+    const health = await this.bridge.checkHealth(2500);
+    if (!health) {
+      new Notice("Local worker is offline. Start obs-companion-worker or run ./setup.sh first.", 6000);
+      return;
+    }
+    const token = this.settings.workerToken.trim();
+    const url = token ? `${base}/setup#token=${encodeURIComponent(token)}` : `${base}/setup`;
+    window.open(url);
   }
 
   startBrowserPkceOAuth(clientId: string, clientSecret?: string): void {

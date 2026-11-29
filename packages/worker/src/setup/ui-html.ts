@@ -270,8 +270,13 @@ export function renderSetupHtml(): string {
           <p class="subtitle">One-click AI Secretary &amp; Google Drive Sync setup</p>
         </div>
       </div>
-      <span id="workerBadge" class="badge">Checking...</span>
+      <div class="row">
+        <button id="updateBtn" type="button">Update</button>
+        <span id="workerBadge" class="badge">Checking...</span>
+      </div>
     </header>
+
+    <div id="infoBox" class="card hidden" style="border-color:rgba(34,197,94,.4);padding:12px 14px;font-size:13px;"></div>
 
     <!-- 1. Vault -->
     <section class="card">
@@ -408,12 +413,47 @@ export function renderSetupHtml(): string {
       rcloneConfigured: false,
       googleDrive: null,
       androidExportJson: null,
+      authToken: "",
     };
+
+    // Read Bearer token from URL fragment (#token=...) when opened from Obsidian plugin
+    (function initTokenFromHash() {
+      const hash = window.location.hash || "";
+      const match = hash.match(/token=([^&]+)/);
+      if (match) {
+        state.authToken = decodeURIComponent(match[1]);
+        try {
+          sessionStorage.setItem("obs_companion_token", state.authToken);
+          history.replaceState(null, "", window.location.pathname + window.location.search);
+        } catch {}
+      } else {
+        try {
+          state.authToken = sessionStorage.getItem("obs_companion_token") || "";
+        } catch {}
+      }
+    })();
 
     const $ = (id) => document.getElementById(id);
 
+    function apiFetch(url, options) {
+      const opts = Object.assign({}, options || {});
+      const headers = Object.assign({}, opts.headers || {});
+      if (state.authToken) {
+        headers["Authorization"] = "Bearer " + state.authToken;
+      }
+      opts.headers = headers;
+      return fetch(url, opts);
+    }
+
     function showError(msg) {
       const box = $("errorBox");
+      if (!msg) { box.classList.add("hidden"); return; }
+      box.textContent = msg;
+      box.classList.remove("hidden");
+    }
+
+    function showInfo(msg) {
+      const box = $("infoBox");
       if (!msg) { box.classList.add("hidden"); return; }
       box.textContent = msg;
       box.classList.remove("hidden");
@@ -474,8 +514,9 @@ export function renderSetupHtml(): string {
     }
 
     async function loadState() {
-      const res = await fetch("/api/state");
+      const res = await apiFetch("/api/state");
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to load setup state");
 
       if (data.vaults && data.vaults.length > 0) {
         const chips = $("vaultChips");
@@ -588,10 +629,34 @@ export function renderSetupHtml(): string {
       updateGDriveBadge();
     }
 
+    $("updateBtn").onclick = async () => {
+      showError("");
+      showInfo("");
+      $("updateBtn").disabled = true;
+      $("updateBtn").textContent = "Updating...";
+      try {
+        const res = await apiFetch("/api/update", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || data.detail || "Update failed");
+        }
+        showInfo("✓ " + data.detail);
+        if (data.restarting) {
+          await new Promise((r) => setTimeout(r, 2500));
+        }
+        await loadState();
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        $("updateBtn").disabled = false;
+        $("updateBtn").textContent = "Update";
+      }
+    };
+
     $("browseBtn").onclick = async () => {
       $("browseBtn").disabled = true;
       try {
-        const res = await fetch("/api/pick-folder", {
+        const res = await apiFetch("/api/pick-folder", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ startDir: $("vaultPath").value || undefined }),
@@ -608,7 +673,7 @@ export function renderSetupHtml(): string {
       $("installRcloneBtn").disabled = true;
       $("installRcloneBtn").textContent = "Installing rclone...";
       try {
-        const res = await fetch("/api/rclone/install", { method: "POST" });
+        const res = await apiFetch("/api/rclone/install", { method: "POST" });
         const data = await res.json();
         if (!res.ok || !data.ok) {
           throw new Error(data.detail || data.error || "Failed to install rclone");
@@ -627,7 +692,7 @@ export function renderSetupHtml(): string {
       $("rcloneAuthBtn").disabled = true;
       $("rcloneAuthBtn").textContent = "Waiting for browser login...";
       try {
-        const res = await fetch("/api/rclone/auth/start", {
+        const res = await apiFetch("/api/rclone/auth/start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -640,7 +705,7 @@ export function renderSetupHtml(): string {
 
         for (let i = 0; i < 120; i++) {
           await new Promise((r) => setTimeout(r, 1500));
-          const stRes = await fetch("/api/rclone/auth/status");
+          const stRes = await apiFetch("/api/rclone/auth/status");
           const st = await stRes.json();
           if (st.status === "done") {
             state.rclone = st.rclone;
@@ -671,7 +736,7 @@ export function renderSetupHtml(): string {
       $("oauthBtn").disabled = true;
       $("oauthBtn").textContent = "Waiting for browser login...";
       try {
-        const res = await fetch("/api/oauth/start", {
+        const res = await apiFetch("/api/oauth/start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -686,7 +751,7 @@ export function renderSetupHtml(): string {
 
         for (let i = 0; i < 120; i++) {
           await new Promise((r) => setTimeout(r, 1500));
-          const stRes = await fetch("/api/oauth/status");
+          const stRes = await apiFetch("/api/oauth/status");
           const st = await stRes.json();
           if (st.status === "done") {
             state.googleDrive = st.googleDrive;
@@ -715,7 +780,7 @@ export function renderSetupHtml(): string {
       $("applyBtn").disabled = true;
       $("applyBtn").textContent = "Configuring...";
       try {
-        const res = await fetch("/api/apply", {
+        const res = await apiFetch("/api/apply", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -776,7 +841,7 @@ export function renderSetupHtml(): string {
 
     $("startWorkerBtn").onclick = async () => {
       $("startWorkerBtn").disabled = true;
-      await fetch("/api/worker/start", { method: "POST" });
+      await apiFetch("/api/worker/start", { method: "POST" });
       await new Promise((r) => setTimeout(r, 800));
       await loadState();
       $("startWorkerBtn").disabled = false;
@@ -784,7 +849,7 @@ export function renderSetupHtml(): string {
 
     $("stopWorkerBtn").onclick = async () => {
       $("stopWorkerBtn").disabled = true;
-      await fetch("/api/worker/stop", { method: "POST" });
+      await apiFetch("/api/worker/stop", { method: "POST" });
       await new Promise((r) => setTimeout(r, 600));
       await loadState();
       $("stopWorkerBtn").disabled = false;

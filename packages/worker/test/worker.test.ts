@@ -156,7 +156,7 @@ describe("@obs-companion/worker HTTP bridge & poller", () => {
       storage,
       log: () => {},
     });
-    server = createWorkerServer(runtime);
+    server = createWorkerServer(runtime, { repoRoot: tmpVault });
 
     await new Promise<void>((resolve) => {
       server.listen(0, "127.0.0.1", () => {
@@ -191,6 +191,19 @@ describe("@obs-companion/worker HTTP bridge & poller", () => {
       body: JSON.stringify({ id: "1", createdAt: new Date().toISOString(), source: "text", text: "hi", deviceId: "x" }),
     });
     assert.equal(unauth.status, 401);
+
+    // Embedded Setup GUI is served at /setup and its /api/state requires Bearer auth
+    const setupPage = await fetch(`${baseUrl}/setup`);
+    assert.equal(setupPage.status, 200);
+    assert.match(await setupPage.text(), /ObsCompanion/);
+
+    const apiUnauth = await fetch(`${baseUrl}/api/state`);
+    assert.equal(apiUnauth.status, 401);
+
+    const apiAuth = await fetch(`${baseUrl}/api/state`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(apiAuth.status, 200);
   });
 
   it("accepts voice capture for audio-capable agent and rejects for text-only agent", async () => {
