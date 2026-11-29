@@ -286,6 +286,31 @@ export function renderSetupHtml(): string {
       </div>
     </section>
 
+    <!-- 1b. Omalauncher Android Bridge (shown automatically inside Omalauncher) -->
+    <section id="omalauncherCard" class="card hidden">
+      <div class="card-header">
+        <h2 class="card-title">Omalauncher (Android) — связь с папкой Obsidian</h2>
+        <span class="badge ok">Omalauncher найден ✓</span>
+      </div>
+      <span class="hint">
+        Выбери разрешённую папку Android (настраивается в <b>Omalauncher → Permissions → Folders</b>). Плагин установится и будет синкаться через <code>omalauncher get/put</code>.
+      </span>
+      <div id="omalauncherChips" class="chips hidden"></div>
+      <div class="row">
+        <input id="androidVaultFolder" type="text" placeholder="Имя папки в Omalauncher (например, ObsidianVault)" />
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-label">
+          <span style="font-size:14px;">Подхватывать Android Share Sheet</span>
+          <span class="hint">Автоматически разбирает заметки и ссылки из <code>~/Downloads/shared-*.txt</code></span>
+        </div>
+        <label class="switch">
+          <input id="watchShareToggle" type="checkbox" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </section>
+
     <!-- 2. Agent & Startup -->
     <section class="card">
       <div class="card-header">
@@ -328,8 +353,10 @@ export function renderSetupHtml(): string {
         <span id="gdriveBadge" class="badge">Не подключён</span>
       </div>
       <div id="rcloneMissingHint" class="error-banner hidden">
-        Для входа в Google Drive без Google Cloud Console нужен <b>rclone</b>.<br />
-        Установи одной командой: <code>sudo pacman -S rclone</code> (Arch/Omarchy) или <code>sudo apt install rclone</code> (Ubuntu/Debian), затем нажми кнопку ниже.
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <span>Для входа в Google Drive без Google Cloud Console нужен <b>rclone</b>.</span>
+          <button id="installRcloneBtn" type="button">Установить rclone автоматически</button>
+        </div>
       </div>
       <div class="row">
         <input id="remoteFolder" type="text" placeholder="ObsCompanion/MyVault" />
@@ -376,6 +403,7 @@ export function renderSetupHtml(): string {
   <script>
     const state = {
       activeAgent: "antigravity",
+      omalauncherDetected: false,
       rclone: null,
       rcloneConfigured: false,
       googleDrive: null,
@@ -484,6 +512,38 @@ export function renderSetupHtml(): string {
         state.activeAgent = "codex";
       }
 
+      state.omalauncherDetected = Boolean(data.omalauncherDetected);
+      if (state.omalauncherDetected) {
+        $("omalauncherCard").classList.remove("hidden");
+        if (!$("vaultPath").value) {
+          $("vaultPath").value = "/root/ObsidianVault";
+        }
+        const chips = $("omalauncherChips");
+        if (data.omalauncherFolders && data.omalauncherFolders.length > 0) {
+          chips.innerHTML = "";
+          chips.classList.remove("hidden");
+          for (const folder of data.omalauncherFolders) {
+            const c = document.createElement("button");
+            c.type = "button";
+            c.className = "chip";
+            c.textContent = "📱 " + folder;
+            c.onclick = () => {
+              $("androidVaultFolder").value = folder;
+              for (const el of chips.children) el.classList.remove("selected");
+              c.classList.add("selected");
+            };
+            chips.appendChild(c);
+          }
+          if (!$("androidVaultFolder").value && !(data.config && data.config.omalauncher)) {
+            $("androidVaultFolder").value = data.omalauncherFolders[0];
+          }
+        }
+        if (data.config && data.config.omalauncher) {
+          $("androidVaultFolder").value = data.config.omalauncher.androidVaultFolder || "";
+          $("watchShareToggle").checked = data.config.omalauncher.watchShareSheet !== false;
+        }
+      }
+
       if (data.config && data.config.rclone) {
         state.rclone = data.config.rclone;
         state.rcloneConfigured = Boolean(data.rcloneConfigured);
@@ -524,6 +584,25 @@ export function renderSetupHtml(): string {
         if (data.path) $("vaultPath").value = data.path;
       } finally {
         $("browseBtn").disabled = false;
+      }
+    };
+
+    $("installRcloneBtn").onclick = async () => {
+      showError("");
+      $("installRcloneBtn").disabled = true;
+      $("installRcloneBtn").textContent = "Устанавливаем rclone...";
+      try {
+        const res = await fetch("/api/rclone/install", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.detail || data.error || "Не удалось установить rclone");
+        }
+        await loadState();
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        $("installRcloneBtn").disabled = false;
+        $("installRcloneBtn").textContent = "Установить rclone автоматически";
       }
     };
 
@@ -636,6 +715,13 @@ export function renderSetupHtml(): string {
                   remoteFolder: $("remoteFolder").value.trim() || state.rclone.remoteFolder,
                 }
               : undefined,
+            omalauncher:
+              state.omalauncherDetected && $("androidVaultFolder").value.trim()
+                ? {
+                    androidVaultFolder: $("androidVaultFolder").value.trim(),
+                    watchShareSheet: $("watchShareToggle").checked,
+                  }
+                : undefined,
             googleDrive: state.googleDrive,
           }),
         });

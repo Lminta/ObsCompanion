@@ -80,9 +80,14 @@ export function createWorkerServer(runtime: WorkerRuntime): http.Server {
         const captureReq = await readJsonBody<CaptureRequest>(req);
         const outcome = await runtime.withLock(async () => {
           const result = await runtime.registry.processCapture(captureReq);
-          if (result.status === "done" && runtime.syncEngine) {
-            // Best-effort sync right after agent finishes
-            await runtime.syncEngine.sync().catch(() => {});
+          if (result.status === "done") {
+            if (runtime.omalauncherBridge) {
+              await runtime.omalauncherBridge.pushToAndroid().catch(() => {});
+            }
+            if (runtime.syncEngine) {
+              // Best-effort sync right after agent finishes
+              await runtime.syncEngine.sync().catch(() => {});
+            }
           }
           return result;
         });

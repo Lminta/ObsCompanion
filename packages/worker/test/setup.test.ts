@@ -7,6 +7,11 @@ import {
   discoverObsidianVaults,
   installAndConfigurePlugin,
 } from "../src/setup/system.ts";
+import {
+  archiveProcessedOmalauncherShare,
+  listPendingOmalauncherShares,
+  parseOmalauncherFolders,
+} from "../src/sync/omalauncher.ts";
 import { parseRcloneAuthorizeToken } from "../src/sync/rclone.ts";
 
 describe("@obs-companion/worker Linux auto-setup", () => {
@@ -91,5 +96,23 @@ describe("@obs-companion/worker Linux auto-setup", () => {
     const parsed = JSON.parse(parseRcloneAuthorizeToken(sample)) as Record<string, string>;
     assert.equal(parsed.access_token, "ya29.test");
     assert.equal(parsed.refresh_token, "1//ref");
+  });
+
+  it("parses `omalauncher folders` output and ingests/archives Android Share Sheet files", async () => {
+    const folders = parseOmalauncherFolders("• ObsidianVault/\n  Documents\n- Camera\n");
+    assert.deepEqual(folders, ["ObsidianVault", "Documents", "Camera"]);
+
+    const dlDir = path.join(tmpDir, "Downloads");
+    await fs.mkdir(dlDir, { recursive: true });
+    await fs.writeFile(path.join(dlDir, "shared-2026-11-29-2140.txt"), "Interesting article https://example.com");
+    await fs.writeFile(path.join(dlDir, "other.txt"), "should be ignored");
+
+    const shares = await listPendingOmalauncherShares(dlDir);
+    assert.equal(shares.length, 1);
+    assert.equal(shares[0].fileName, "shared-2026-11-29-2140.txt");
+    assert.match(shares[0].content, /Interesting article/);
+
+    await archiveProcessedOmalauncherShare(shares[0].absPath, dlDir);
+    assert.equal((await listPendingOmalauncherShares(dlDir)).length, 0);
   });
 });

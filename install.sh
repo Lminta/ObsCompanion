@@ -8,12 +8,48 @@ INSTALL_DIR="${OBS_COMPANION_DIR:-$HOME/.local/share/obs-companion}"
 
 echo "✦ Installing ObsCompanion into $INSTALL_DIR..."
 
-for dep in git node npm; do
-  if ! command -v "$dep" >/dev/null 2>&1; then
-    echo "Error: '$dep' is required. Please install it first."
-    exit 1
+install_pkg() {
+  local pkg="$1"
+  if [ "$(id -u)" -eq 0 ]; then
+    if command -v pacman >/dev/null 2>&1; then
+      pacman -Sy --noconfirm --needed "$pkg"
+    elif command -v apt-get >/dev/null 2>&1; then
+      apt-get update && apt-get install -y "$pkg"
+    elif command -v dnf >/dev/null 2>&1; then
+      dnf install -y "$pkg"
+    else
+      return 1
+    fi
+  else
+    if command -v pacman >/dev/null 2>&1; then
+      sudo pacman -Sy --noconfirm --needed "$pkg"
+    elif command -v apt-get >/dev/null 2>&1; then
+      sudo apt-get update && sudo apt-get install -y "$pkg"
+    elif command -v dnf >/dev/null 2>&1; then
+      sudo dnf install -y "$pkg"
+    else
+      return 1
+    fi
   fi
-done
+}
+
+# Auto-install missing prerequisites (works on both desktop Linux and Omalauncher Arch proot!)
+if ! command -v git >/dev/null 2>&1; then
+  echo "→ Installing git..."
+  install_pkg git
+fi
+if ! command -v node >/dev/null 2>&1; then
+  echo "→ Installing nodejs..."
+  install_pkg nodejs
+fi
+if ! command -v npm >/dev/null 2>&1; then
+  echo "→ Installing npm..."
+  install_pkg npm
+fi
+if ! command -v rclone >/dev/null 2>&1; then
+  echo "→ Installing rclone (for 1-click Google Drive login)..."
+  install_pkg rclone || echo "Warning: could not auto-install rclone; you can install it from the setup window."
+fi
 
 if [ -d "$INSTALL_DIR/.git" ]; then
   echo "→ Updating existing installation..."

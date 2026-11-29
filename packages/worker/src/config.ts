@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { AgentId, GoogleDriveCredentials } from "@obs-companion/core";
+import type { OmalauncherConfig } from "./sync/omalauncher.ts";
 import type { RcloneSyncConfig } from "./sync/rclone.ts";
 
 export interface WorkerAgentBinaries {
@@ -23,8 +24,10 @@ export interface WorkerConfig {
   binaries: WorkerAgentBinaries;
   pollIntervalSeconds: number;
   extraIgnorePatterns: string[];
-  /** Zero-Cloud-Console Google Drive sync via rclone (recommended on Linux). */
+  /** Zero-Cloud-Console Google Drive sync via rclone (recommended on Linux & Omalauncher). */
   rclone?: RcloneSyncConfig;
+  /** Optional Omalauncher Android SAF folder bridge + Share Sheet watcher. */
+  omalauncher?: OmalauncherConfig;
   /** Optional direct Google Drive API OAuth credentials (advanced / self-hosted OAuth). */
   googleDrive?: GoogleDriveCredentials;
 }
@@ -48,6 +51,7 @@ export function createDefaultConfig(overrides: Partial<WorkerConfig> & { vaultPa
     pollIntervalSeconds: overrides.pollIntervalSeconds ?? 45,
     extraIgnorePatterns: overrides.extraIgnorePatterns ?? [],
     rclone: overrides.rclone,
+    omalauncher: overrides.omalauncher,
     googleDrive: overrides.googleDrive,
   };
 }

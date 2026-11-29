@@ -5,6 +5,11 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { AgentId, GoogleDriveCredentials } from "@obs-companion/core";
 import { createDefaultConfig, defaultConfigPath, saveWorkerConfig, type WorkerConfig } from "../config.ts";
+import { NodeVaultFS } from "../node-adapters.ts";
+import {
+  type OmalauncherConfig,
+  OmalauncherFolderBridge,
+} from "../sync/omalauncher.ts";
 import type { RcloneSyncConfig } from "../sync/rclone.ts";
 
 const execFileAsync = promisify(execFile);
@@ -18,6 +23,7 @@ export interface DiscoveredVault {
 export interface DetectedBinaries {
   node: string;
   rclone?: string;
+  omalauncher?: string;
   antigravity?: string;
   claude?: string;
   codex?: string;
@@ -38,6 +44,7 @@ export interface ApplySetupInput {
   host?: string;
   port?: number;
   rclone?: RcloneSyncConfig | null;
+  omalauncher?: OmalauncherConfig | null;
   googleDrive?: GoogleDriveCredentials | null;
 }
 
@@ -89,8 +96,9 @@ export async function resolveBinaryPath(name: string): Promise<string | undefine
 }
 
 export async function detectAllBinaries(): Promise<DetectedBinaries> {
-  const [rclone, antigravity, claude, codex] = await Promise.all([
+  const [rclone, omalauncher, antigravity, claude, codex] = await Promise.all([
     resolveBinaryPath("rclone"),
+    resolveBinaryPath("omalauncher"),
     resolveBinaryPath("agy"),
     resolveBinaryPath("claude"),
     resolveBinaryPath("codex"),
@@ -98,10 +106,85 @@ export async function detectAllBinaries(): Promise<DetectedBinaries> {
   return {
     node: process.execPath,
     rclone,
+    omalauncher,
     antigravity,
     claude,
     codex,
   };
+}
+
+/**
+ * Installs `rclone` automatically using the host package manager.
+ * Works both inside Omalauncher Arch proot (root) and desktop Linux (via pkexec/sudo).
+ */
+export async function installRcloneAuto(): Promise<{
+  ok: boolean;
+  binary?: string;
+  detail: string;
+}> {
+  const existing = await resolveBinaryPath("rclone");
+  if (existing) {
+    return { ok: true, binary: existing, detail: `rclone уже установлен (${existing})` };
+  }
+
+  const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+  const [pacman, aptGet, dnf, pkexec] = await Promise.all([
+    resolveBinaryPath("pacman"),
+    resolveBinaryPath("apt-get"),
+    resolveBinaryPath("dnf"),
+    resolveBinaryPath("pkexec"),
+  ]);
+
+  let cmd: string | undefined;
+  let args: string[] = [];
+
+  if (pacman) {
+    if (isRoot) {
+      cmd = pacman;
+      args = ["-Sy", "--noconfirm", "--needed", "rclone"];
+    } else if (pkexec) {
+      cmd = pkexec;
+      args = [pacman, "-Sy", "--noconfirm", "--needed", "rclone"];
+    }
+  } else if (aptGet) {
+    if (isRoot) {
+      cmd = aptGet;
+      args = ["install", "-y", "rclone"];
+    } else if (pkexec) {
+      cmd = pkexec;
+      args = [aptGet, "install", "-y", "rclone"];
+    }
+  } else if (dnf) {
+    if (isRoot) {
+      cmd = dnf;
+      args = ["install", "-y", "rclone"];
+    } else if (pkexec) {
+      cmd = pkexec;
+      args = [dnf, "install", "-y", "rclone"];
+    }
+  }
+
+  if (!cmd) {
+    return {
+      ok: false,
+      detail:
+        "Не удалось автоматически установить rclone (нет pacman/apt/dnf или pkexec). Установи вручную: sudo pacman -S rclone",
+    };
+  }
+
+  try {
+    await execFileAsync(cmd, args, { timeout: 180_000 });
+    const installed = await resolveBinaryPath("rclone");
+    if (!installed) {
+      return { ok: false, detail: "Установка завершилась, но бинарник rclone не найден в PATH." };
+    }
+    return { ok: true, binary: installed, detail: `rclone установлен (${installed})` };
+  } catch (err) {
+    return {
+      ok: false,
+      detail: `Ошибка установки rclone: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
 }
 
 /** Reads Obsidian's global config to list existing vaults automatically. */
@@ -429,10 +512,14 @@ export async function applyFullLinuxSetup(
   const steps: ApplySetupStep[] = [];
   const vaultPath = path.resolve(input.vaultPath.trim());
 
-  // Validate vault directory
+  // In Omalauncher mode the Linux workspace dir can be auto-created if not present yet
   const st = await fs.stat(vaultPath).catch(() => null);
   if (!st || !st.isDirectory()) {
-    throw new Error(`Папка vault не найдена: ${vaultPath}`);
+    if (input.omalauncher?.androidVaultFolder) {
+      await fs.mkdir(vaultPath, { recursive: true });
+    } else {
+      throw new Error(`Папка vault не найдена: ${vaultPath}`);
+    }
   }
 
   // Preserve existing authToken & googleDrive if re-running setup
@@ -444,7 +531,8 @@ export async function applyFullLinuxSetup(
   }
 
   const binaries = await detectAllBinaries();
-  const host = input.host ?? existingCfg.host ?? "127.0.0.1";
+  const isOmalauncher = Boolean(binaries.omalauncher || input.omalauncher?.androidVaultFolder);
+  const host = input.host ?? existingCfg.host ?? (isOmalauncher ? "0.0.0.0" : "127.0.0.1");
   const port = input.port ?? existingCfg.port ?? 27182;
   const googleDrive =
     input.googleDrive !== undefined ? input.googleDrive || undefined : existingCfg.googleDrive;
@@ -454,6 +542,12 @@ export async function applyFullLinuxSetup(
         ? { ...input.rclone, binary: input.rclone.binary || binaries.rclone || "rclone" }
         : undefined
       : existingCfg.rclone;
+  const omalauncher =
+    input.omalauncher !== undefined
+      ? input.omalauncher
+        ? { ...input.omalauncher, binary: input.omalauncher.binary || binaries.omalauncher || "omalauncher" }
+        : undefined
+      : existingCfg.omalauncher;
 
   const config = createDefaultConfig({
     ...existingCfg,
@@ -468,6 +562,7 @@ export async function applyFullLinuxSetup(
       codex: binaries.codex,
     },
     rclone,
+    omalauncher,
     googleDrive,
   });
 
@@ -497,6 +592,33 @@ export async function applyFullLinuxSetup(
     ok: true,
     detail: `Установлен, настроен и включён в ${pluginRes.pluginDir}`,
   });
+
+  // If Omalauncher Android folder is configured, push plugin straight to Android vault via `omalauncher put`
+  if (omalauncher?.androidVaultFolder) {
+    try {
+      const bridge = new OmalauncherFolderBridge({
+        config: omalauncher,
+        vaultFs: new NodeVaultFS(vaultPath),
+      });
+      await bridge.pushPluginToAndroid(
+        pluginRes.pluginDir,
+        path.join(vaultPath, ".obsidian/community-plugins.json"),
+      );
+      steps.push({
+        id: "omalauncher-plugin",
+        label: "Omalauncher Android Vault",
+        ok: true,
+        detail: `Плагин отправлен в Android-папку '${omalauncher.androidVaultFolder}' через omalauncher put`,
+      });
+    } catch (err) {
+      steps.push({
+        id: "omalauncher-plugin",
+        label: "Omalauncher Android Vault",
+        ok: false,
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
 
   // Configure systemd autostart or manual launch
   try {

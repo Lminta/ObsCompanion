@@ -22,11 +22,13 @@ import {
   detectAllBinaries,
   discoverObsidianVaults,
   getWorkerServiceStatus,
+  installRcloneAuto,
   pickFolderNative,
   resolveBinaryPath,
   startWorkerManual,
   stopWorkerManual,
 } from "./system.ts";
+import { listOmalauncherFolders } from "../sync/omalauncher.ts";
 import { renderSetupHtml } from "./ui-html.ts";
 
 interface OAuthState {
@@ -119,6 +121,9 @@ export async function runSetupApp(params: {
           : "http://127.0.0.1:27182";
         const service = await getWorkerServiceStatus(workerUrl);
         const rcloneConfigured = await isRcloneRemoteConfigured(existingConfig?.rclone);
+        const omalauncherFolders = binaries.omalauncher
+          ? await listOmalauncherFolders(binaries.omalauncher)
+          : [];
 
         sendJson(res, 200, {
           vaults,
@@ -126,7 +131,15 @@ export async function runSetupApp(params: {
           config: existingConfig,
           service,
           rcloneConfigured,
+          omalauncherDetected: Boolean(binaries.omalauncher),
+          omalauncherFolders,
         });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/rclone/install") {
+        const result = await installRcloneAuto();
+        sendJson(res, result.ok ? 200 : 500, result);
         return;
       }
 

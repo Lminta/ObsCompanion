@@ -6,11 +6,17 @@ import {
   basenameVaultPath,
   dirnameVaultPath,
   formatNeedsReviewNote,
+  generateId,
 } from "@obs-companion/core";
 import type { AgentRegistry } from "./agents/registry.ts";
 import type { WorkerConfig } from "./config.ts";
 import { saveWorkerConfig } from "./config.ts";
 import { NodeHttpClient, NodeVaultFS } from "./node-adapters.ts";
+import {
+  OmalauncherFolderBridge,
+  archiveProcessedOmalauncherShare,
+  listPendingOmalauncherShares,
+} from "./sync/omalauncher.ts";
 import { RcloneStorageProvider } from "./sync/rclone.ts";
 
 export interface PollCycleResult {
@@ -28,6 +34,7 @@ export class WorkerRuntime {
   readonly inbox: InboxQueue;
   readonly registry: AgentRegistry;
   readonly syncEngine?: SyncEngine;
+  readonly omalauncherBridge?: OmalauncherFolderBridge;
   private readonly log: (msg: string) => void;
   private lockPromise: Promise<void> = Promise.resolve();
   private timer?: NodeJS.Timeout;
@@ -73,6 +80,16 @@ export class WorkerRuntime {
         log: this.log,
       });
     }
+
+    if (params.config.omalauncher?.androidVaultFolder) {
+      this.omalauncherBridge = new OmalauncherFolderBridge({
+        config: params.config.omalauncher,
+        vaultFs: this.vaultFs,
+        extraIgnorePatterns: params.config.extraIgnorePatterns,
+        mergeResolver: (req) => this.registry.processMerge(req),
+        log: this.log,
+      });
+    }
   }
 
   /** Serializes vault/sync/agent operations so HTTP requests and background polling never collide. */
@@ -93,6 +110,44 @@ export class WorkerRuntime {
         reviewNotesCreated: [],
         errors: [],
       };
+
+      // 0. If running inside Omalauncher, pull latest edits from Android Obsidian folder
+      //    and ingest any Android Share Sheet drops (`~/Downloads/shared-*.txt`)
+      if (this.omalauncherBridge) {
+        try {
+          const pullRes = await this.omalauncherBridge.pullFromAndroid();
+          result.errors.push(...pullRes.errors);
+        } catch (err) {
+          result.errors.push(
+            `Omalauncher pull error: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+
+      if (this.config.omalauncher?.watchShareSheet) {
+        const shares = await listPendingOmalauncherShares(this.config.omalauncher.downloadsDir);
+        for (const share of shares) {
+          try {
+            await this.inbox.enqueueCapture({
+              id: generateId("share"),
+              deviceId: `${this.config.deviceId}-share`,
+              source: "text",
+              text: share.content,
+              preferredAgent: this.config.activeAgent,
+              translateToEnglish: this.config.translateToEnglish,
+            });
+            await archiveProcessedOmalauncherShare(
+              share.absPath,
+              this.config.omalauncher.downloadsDir,
+            );
+            this.log(`Ingested Android Share Sheet file: ${share.fileName}`);
+          } catch (err) {
+            result.errors.push(
+              `Share ingest error (${share.fileName}): ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
+      }
 
       // 1. Pull latest changes from Google Drive
       if (this.syncEngine) {
@@ -210,6 +265,18 @@ export class WorkerRuntime {
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           result.errors.push(`Post-process sync error: ${msg}`);
+        }
+      }
+
+      // 5. Push any new/updated files back to the Android Obsidian folder via Omalauncher
+      if (this.omalauncherBridge) {
+        try {
+          const pushRes = await this.omalauncherBridge.pushToAndroid();
+          result.errors.push(...pushRes.errors);
+        } catch (err) {
+          result.errors.push(
+            `Omalauncher push error: ${err instanceof Error ? err.message : String(err)}`,
+          );
         }
       }
 

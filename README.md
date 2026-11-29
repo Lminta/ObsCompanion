@@ -103,12 +103,19 @@ The setup window asks only for:
 
 Clicking **Install & Configure Everything** automatically writes `worker.json`, installs and enables the plugin in Obsidian with all settings pre-filled, starts the worker service, and adds an **ObsCompanion** desktop launcher entry.
 
-### Android Setup
+### Android Setup (Omalauncher)
 
-1. Copy `manifest.json`, `main.js`, and `styles.css` from `packages/plugin/` into `<YourVault>/.obsidian/plugins/obs-companion/` and enable **ObsCompanion** in Obsidian.
-2. Sync your Android vault folder with the same Google Drive folder (`ObsCompanion/<VaultName>`) using **Autosync for Google Drive (DriveSync)** or **FolderSync** (both provide normal 1-tap Google account sign-in).
-3. Captures written on Android queue automatically into `.obs-companion/inbox/` and sync via Google Drive — your Linux worker processes them with the AI agent and handles 3-way AI conflict merges automatically.
-4. *(Optional, for Omalauncher tablets with `/sdcard` mounted)*: you can also run `obs-companion-worker` + `rclone` locally inside Omalauncher Arch proot.
+On Android, ObsCompanion targets **[Omalauncher](https://github.com/SimonSchubert/omalauncher)** (rootless Arch Linux ARM with `omalauncher` CLI):
+
+1. Grant Omalauncher access to your Android Obsidian Vault folder once in **Omalauncher → Settings → Permissions → Folders**.
+2. Open the Omalauncher terminal and run the **exact same 1-line installer**:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Lminta/ObsCompanion/main/install.sh | bash
+   ```
+3. In the setup window, ObsCompanion automatically detects Omalauncher and lists your permitted Android folders (`omalauncher folders`), auto-installs `rclone` via `pacman`, lets you sign in to Google Drive in 1 click, and pushes the pre-configured Obsidian plugin straight to your Android vault via `omalauncher put`.
+4. **Two-way sync + Android Share Sheet**:
+   - The worker bridges your Android Obsidian folder (`omalauncher get/put`) ↔ Omalauncher Linux vault ↔ Google Drive (`rclone`) with full 3-way AI conflict merging.
+   - Share any link or text from any Android app to **Omalauncher** (`~/Downloads/shared-*.txt`) and ObsCompanion automatically files it into Obsidian!
 
 ### Manual CLI Setup (Advanced)
 
