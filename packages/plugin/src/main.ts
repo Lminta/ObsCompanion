@@ -239,7 +239,7 @@ export default class ObsCompanionPlugin extends Plugin {
   }
 
   async openCaptureModal(): Promise<void> {
-    const health = await this.bridge.checkHealth(1200);
+    const health = await this.bridge.checkHealth(2500);
     const workerOnline = Boolean(health);
     const audioSupported = this.bridge.isAudioSupported(this.settings.activeAgent);
 
@@ -373,7 +373,7 @@ export default class ObsCompanionPlugin extends Plugin {
         },
       });
 
-      const health = await this.bridge.checkHealth(1000);
+      const health = await this.bridge.checkHealth(2500);
       const mergeResolver = health
         ? (req: MergeRequest) => this.bridge.sendMerge({ ...req, agent: this.settings.activeAgent })
         : undefined;

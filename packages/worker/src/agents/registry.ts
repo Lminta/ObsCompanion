@@ -26,6 +26,10 @@ export class AgentRegistry {
   private readonly adapters: Map<AgentId, AgentAdapter>;
   private readonly config: WorkerConfig;
   private readonly vaultFs: NodeVaultFS;
+  private cachedDescriptors: AgentDescriptor[] | null = null;
+  private cachedAt = 0;
+  private pendingRefresh: Promise<AgentDescriptor[]> | null = null;
+  private readonly cacheTtlMs = 5 * 60 * 1000;
 
   constructor(config: WorkerConfig, customAdapters?: Partial<Record<AgentId, AgentAdapter>>) {
     this.config = config;
@@ -49,19 +53,50 @@ export class AgentRegistry {
     return adapter;
   }
 
-  async listDescriptors(): Promise<AgentDescriptor[]> {
-    const results: AgentDescriptor[] = [];
-    for (const adapter of this.adapters.values()) {
-      const check = await adapter.isAvailable();
-      results.push({
-        id: adapter.id,
-        displayName: adapter.displayName,
-        capabilities: { ...adapter.capabilities },
-        available: check.available,
-        reason: check.reason,
-      });
+  /**
+   * Returns available agent descriptors. Cached in memory with stale-while-revalidate
+   * so `GET /health` always responds in <5ms instead of spawning 3 CLI `--version` subprocesses.
+   */
+  async listDescriptors(forceRefresh = false): Promise<AgentDescriptor[]> {
+    const now = Date.now();
+    const isFresh = Boolean(this.cachedDescriptors && now - this.cachedAt < this.cacheTtlMs);
+    if (!forceRefresh && isFresh) {
+      return this.cachedDescriptors!;
     }
-    return results;
+
+    const startRefresh = () => {
+      if (this.pendingRefresh) return this.pendingRefresh;
+      const adapters = Array.from(this.adapters.values());
+      this.pendingRefresh = Promise.all(
+        adapters.map(async (adapter): Promise<AgentDescriptor> => {
+          const check = await adapter.isAvailable();
+          return {
+            id: adapter.id,
+            displayName: adapter.displayName,
+            capabilities: { ...adapter.capabilities },
+            available: check.available,
+            reason: check.reason,
+          };
+        }),
+      )
+        .then((results) => {
+          this.cachedDescriptors = results;
+          this.cachedAt = Date.now();
+          return results;
+        })
+        .finally(() => {
+          this.pendingRefresh = null;
+        });
+      return this.pendingRefresh;
+    };
+
+    // Stale-while-revalidate: serve cached result immediately while refreshing in background
+    if (!forceRefresh && this.cachedDescriptors) {
+      void startRefresh();
+      return this.cachedDescriptors;
+    }
+
+    return startRefresh();
   }
 
   private async readCustomRules(): Promise<string | undefined> {
