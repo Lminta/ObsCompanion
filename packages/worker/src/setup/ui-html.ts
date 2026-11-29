@@ -531,6 +531,9 @@ export function renderSetupHtml(): string {
               $("androidVaultFolder").value = folder;
               for (const el of chips.children) el.classList.remove("selected");
               c.classList.add("selected");
+              if (!data.config || !data.config.rclone || !data.config.rclone.remoteFolder) {
+                $("remoteFolder").value = "ObsCompanion/" + folder;
+              }
             };
             chips.appendChild(c);
           }
@@ -539,7 +542,12 @@ export function renderSetupHtml(): string {
           }
         }
         if (data.config && data.config.omalauncher) {
-          $("androidVaultFolder").value = data.config.omalauncher.androidVaultFolder || "";
+          const savedFolder = data.config.omalauncher.androidVaultFolder || "";
+          const looksCorrupted = savedFolder.startsWith("[") || savedFolder.startsWith("{");
+          $("androidVaultFolder").value =
+            looksCorrupted && data.omalauncherFolders && data.omalauncherFolders.length > 0
+              ? data.omalauncherFolders[0]
+              : savedFolder;
           $("watchShareToggle").checked = data.config.omalauncher.watchShareSheet !== false;
         }
       }
@@ -547,10 +555,18 @@ export function renderSetupHtml(): string {
       if (data.config && data.config.rclone) {
         state.rclone = data.config.rclone;
         state.rcloneConfigured = Boolean(data.rcloneConfigured);
-        $("remoteFolder").value = data.config.rclone.remoteFolder || "";
-      } else if ($("vaultPath").value && !$("remoteFolder").value) {
-        const name = $("vaultPath").value.split("/").filter(Boolean).pop() || "Vault";
-        $("remoteFolder").value = "ObsCompanion/" + name;
+        const savedRemote = data.config.rclone.remoteFolder || "";
+        const androidName = state.omalauncherDetected ? $("androidVaultFolder").value.trim() : "";
+        $("remoteFolder").value =
+          androidName && savedRemote === "ObsCompanion/ObsidianVault"
+            ? "ObsCompanion/" + androidName
+            : savedRemote;
+      } else if (!$("remoteFolder").value) {
+        const preferredName =
+          (state.omalauncherDetected && $("androidVaultFolder").value.trim()) ||
+          ($("vaultPath").value.split("/").filter(Boolean).pop()) ||
+          "Vault";
+        $("remoteFolder").value = "ObsCompanion/" + preferredName;
       }
 
       if (!data.binaries.rclone) {

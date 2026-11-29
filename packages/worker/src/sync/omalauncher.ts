@@ -77,18 +77,52 @@ function runCmd(
 
 /**
  * Parses output of `omalauncher folders` into a clean list of permitted folder names.
- * Handles plain line lists as well as bullet/tabbed/trailing-slash formats.
+ * Supports Omalauncher's JSON format (`[{"name":"lminta's mind"}]`, `["Vault"]`)
+ * as well as fallback line-by-line text output while preserving spaces/apostrophes in names.
  */
 export function parseOmalauncherFolders(stdout: string): string[] {
+  const trimmed = stdout.trim();
+  if (!trimmed) return [];
+
+  // 1. Primary format: JSON array (e.g. `[{"name":"lminta's mind"}]` or `["lminta's mind"]`)
+  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      const items = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === "object" && Array.isArray((parsed as { folders?: unknown[] }).folders)
+          ? (parsed as { folders: unknown[] }).folders
+          : [];
+      const names: string[] = [];
+      for (const item of items) {
+        const name =
+          typeof item === "string"
+            ? item.trim()
+            : item && typeof item === "object" && typeof (item as { name?: unknown }).name === "string"
+              ? (item as { name: string }).name.trim()
+              : "";
+        const clean = name.replace(/\/+$/, "");
+        if (clean && !names.includes(clean)) {
+          names.push(clean);
+        }
+      }
+      if (names.length > 0 || trimmed === "[]") {
+        return names;
+      }
+    } catch {
+      // Fall through to line-based parsing
+    }
+  }
+
+  // 2. Fallback: plain text lines (preserving spaces inside folder names)
   const folders: string[] = [];
-  for (const rawLine of stdout.split(/\r?\n/)) {
+  for (const rawLine of trimmed.split(/\r?\n/)) {
     const cleaned = rawLine
       .replace(/^[\s•*\-]+/, "")
       .trim()
-      .split(/\s+/)[0]
-      ?.replace(/\/+$/, "");
+      .replace(/\/+$/, "");
     if (!cleaned) continue;
-    if (cleaned.toLowerCase() === "no" || cleaned.toLowerCase().startsWith("none")) continue;
+    if (/^(no\b|none\b)/i.test(cleaned)) continue;
     if (!folders.includes(cleaned)) {
       folders.push(cleaned);
     }

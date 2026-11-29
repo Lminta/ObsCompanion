@@ -100,9 +100,13 @@ describe("@obs-companion/worker Linux auto-setup", () => {
     assert.equal(parsed.refresh_token, "1//ref");
   });
 
-  it("parses `omalauncher folders` output and ingests/archives Android Share Sheet files", async () => {
-    const folders = parseOmalauncherFolders("• ObsidianVault/\n  Documents\n- Camera\n");
-    assert.deepEqual(folders, ["ObsidianVault", "Documents", "Camera"]);
+  it("parses `omalauncher folders` output (JSON and plain text) and ingests/archives Android Share Sheet files", async () => {
+    const jsonFolders = parseOmalauncherFolders('[{"name":"lminta\'s mind"},{"name":"Work Vault"}]');
+    assert.deepEqual(jsonFolders, ["lminta's mind", "Work Vault"]);
+    assert.deepEqual(parseOmalauncherFolders("[]"), []);
+
+    const folders = parseOmalauncherFolders("• Obsidian Vault/\n  Documents\n- Camera\n");
+    assert.deepEqual(folders, ["Obsidian Vault", "Documents", "Camera"]);
 
     const dlDir = path.join(tmpDir, "Downloads");
     await fs.mkdir(dlDir, { recursive: true });
