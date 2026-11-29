@@ -11,6 +11,7 @@ import type { AgentRegistry } from "./agents/registry.ts";
 import type { WorkerConfig } from "./config.ts";
 import { saveWorkerConfig } from "./config.ts";
 import { NodeHttpClient, NodeVaultFS } from "./node-adapters.ts";
+import { RcloneStorageProvider } from "./sync/rclone.ts";
 
 export interface PollCycleResult {
   syncReport?: SyncReport;
@@ -47,18 +48,20 @@ export class WorkerRuntime {
 
     const storage =
       params.storage ??
-      (params.config.googleDrive
-        ? new GoogleDriveProvider({
-            http: new NodeHttpClient(),
-            credentials: params.config.googleDrive,
-            onCredentialsUpdated: async (updated) => {
-              this.config.googleDrive = updated;
-              if (this.configPath) {
-                await saveWorkerConfig(this.config, this.configPath);
-              }
-            },
-          })
-        : undefined);
+      (params.config.rclone
+        ? new RcloneStorageProvider(params.config.rclone)
+        : params.config.googleDrive
+          ? new GoogleDriveProvider({
+              http: new NodeHttpClient(),
+              credentials: params.config.googleDrive,
+              onCredentialsUpdated: async (updated) => {
+                this.config.googleDrive = updated;
+                if (this.configPath) {
+                  await saveWorkerConfig(this.config, this.configPath);
+                }
+              },
+            })
+          : undefined);
 
     if (storage) {
       this.syncEngine = new SyncEngine({

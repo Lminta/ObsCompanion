@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { AgentId, GoogleDriveCredentials } from "@obs-companion/core";
+import type { RcloneSyncConfig } from "./sync/rclone.ts";
 
 export interface WorkerAgentBinaries {
   antigravity?: string;
@@ -22,6 +23,9 @@ export interface WorkerConfig {
   binaries: WorkerAgentBinaries;
   pollIntervalSeconds: number;
   extraIgnorePatterns: string[];
+  /** Zero-Cloud-Console Google Drive sync via rclone (recommended on Linux). */
+  rclone?: RcloneSyncConfig;
+  /** Optional direct Google Drive API OAuth credentials (advanced / self-hosted OAuth). */
   googleDrive?: GoogleDriveCredentials;
 }
 
@@ -43,6 +47,7 @@ export function createDefaultConfig(overrides: Partial<WorkerConfig> & { vaultPa
     binaries: overrides.binaries ?? {},
     pollIntervalSeconds: overrides.pollIntervalSeconds ?? 45,
     extraIgnorePatterns: overrides.extraIgnorePatterns ?? [],
+    rclone: overrides.rclone,
     googleDrive: overrides.googleDrive,
   };
 }

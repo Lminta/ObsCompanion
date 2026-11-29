@@ -25,6 +25,7 @@ export interface SyncStateEntry {
   path: string;
   remoteId: string;
   sha256: string;
+  remoteMd5?: string;
   remoteModifiedTime: number;
   baseCacheKey?: string;
 }
@@ -245,15 +246,19 @@ export class SyncEngine {
                 path,
                 remoteId: uploaded.id,
                 sha256: localHash,
+                remoteMd5: uploaded.md5,
                 remoteModifiedTime: uploaded.modifiedTime,
                 baseCacheKey,
               };
               report.uploaded.push(path);
             }
           } else if (!hasLocal && remote) {
-            // Need remote hash to tell whether remote changed since prev state
+            // Determine if remote is unchanged since last sync (via sha256 or md5 fast path)
             let remoteBytes: Uint8Array | undefined;
-            let remoteHash = remote.sha256;
+            const remoteUnchangedByMd5 = Boolean(
+              prev && remote.md5 && prev.remoteMd5 && prev.remoteMd5 === remote.md5,
+            );
+            let remoteHash = remote.sha256 ?? (remoteUnchangedByMd5 ? prev?.sha256 : undefined);
             if (!remoteHash) {
               remoteBytes = await this.storage.downloadFile(remote);
               remoteHash = sha256Bytes(remoteBytes);
@@ -278,6 +283,7 @@ export class SyncEngine {
                 path,
                 remoteId: remote.id,
                 sha256: hash,
+                remoteMd5: remote.md5,
                 remoteModifiedTime: remote.modifiedTime,
                 baseCacheKey,
               };
@@ -288,7 +294,10 @@ export class SyncEngine {
             const localHash = sha256Bytes(localBytes);
 
             let remoteBytes: Uint8Array | undefined;
-            let remoteHash = remote.sha256;
+            const remoteUnchangedByMd5 = Boolean(
+              prev && remote.md5 && prev.remoteMd5 && prev.remoteMd5 === remote.md5,
+            );
+            let remoteHash = remote.sha256 ?? (remoteUnchangedByMd5 ? prev?.sha256 : undefined);
             if (!remoteHash) {
               remoteBytes = await this.storage.downloadFile(remote);
               remoteHash = sha256Bytes(remoteBytes);
@@ -304,6 +313,7 @@ export class SyncEngine {
                 path,
                 remoteId: remote.id,
                 sha256: localHash,
+                remoteMd5: remote.md5 ?? prev?.remoteMd5,
                 remoteModifiedTime: remote.modifiedTime,
                 baseCacheKey,
               };
@@ -328,6 +338,7 @@ export class SyncEngine {
                 path,
                 remoteId: uploaded.id,
                 sha256: localHash,
+                remoteMd5: uploaded.md5,
                 remoteModifiedTime: uploaded.modifiedTime,
                 baseCacheKey,
               };
@@ -344,6 +355,7 @@ export class SyncEngine {
                 path,
                 remoteId: remote.id,
                 sha256: hash,
+                remoteMd5: remote.md5,
                 remoteModifiedTime: remote.modifiedTime,
                 baseCacheKey,
               };
@@ -364,6 +376,7 @@ export class SyncEngine {
                   path: sibling,
                   remoteId: uploadedSibling.id,
                   sha256: siblingHash,
+                  remoteMd5: uploadedSibling.md5,
                   remoteModifiedTime: uploadedSibling.modifiedTime,
                 };
                 // Upload local as canonical
@@ -377,6 +390,7 @@ export class SyncEngine {
                   path,
                   remoteId: uploadedLocal.id,
                   sha256: localHash,
+                  remoteMd5: uploadedLocal.md5,
                   remoteModifiedTime: uploadedLocal.modifiedTime,
                 };
                 report.uploaded.push(path, sibling);
@@ -414,6 +428,7 @@ export class SyncEngine {
                     path,
                     remoteId: uploaded.id,
                     sha256: mergedHash,
+                    remoteMd5: uploaded.md5,
                     remoteModifiedTime: uploaded.modifiedTime,
                     baseCacheKey,
                   };
@@ -464,6 +479,7 @@ export class SyncEngine {
                   path: pkgPath,
                   remoteId: uploadedPkg.id,
                   sha256: pkgHash,
+                  remoteMd5: uploadedPkg.md5,
                   remoteModifiedTime: uploadedPkg.modifiedTime,
                 };
                 report.deferredConflicts.push(path);

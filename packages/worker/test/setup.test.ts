@@ -7,6 +7,7 @@ import {
   discoverObsidianVaults,
   installAndConfigurePlugin,
 } from "../src/setup/system.ts";
+import { parseRcloneAuthorizeToken } from "../src/sync/rclone.ts";
 
 describe("@obs-companion/worker Linux auto-setup", () => {
   let tmpDir = "";
@@ -79,5 +80,16 @@ describe("@obs-companion/worker Linux auto-setup", () => {
     assert.equal(data.activeAgent, "antigravity");
     assert.equal(data.translateToEnglish, true);
     assert.equal(data.syncEnabled, true);
+  });
+
+  it("extracts OAuth token JSON from rclone authorize output", () => {
+    const sample = [
+      "Paste the following into your remote machine --->",
+      '{"access_token":"ya29.test","token_type":"Bearer","refresh_token":"1//ref","expiry":"2026-11-29T22:00:00Z"}',
+      "<---End paste",
+    ].join("\n");
+    const parsed = JSON.parse(parseRcloneAuthorizeToken(sample)) as Record<string, string>;
+    assert.equal(parsed.access_token, "ya29.test");
+    assert.equal(parsed.refresh_token, "1//ref");
   });
 });

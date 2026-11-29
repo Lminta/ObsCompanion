@@ -269,4 +269,47 @@ describe("SyncEngine 3-way sync & AI merge", () => {
     assert.match(mergedText, /base:true/);
     assert.match(mergedText, /Task from Android/);
   });
+
+  it("skips redundant downloads when remote only provides MD5 (rclone / DriveSync compatibility)", async () => {
+    const fs = new MemoryVaultFS();
+    await fs.writeText("Notes/Hello.md", "hello v1");
+    let downloadCalls = 0;
+
+    const md5Storage: StorageProvider = {
+      name: "rclone-mock",
+      async ensureInitialized() {},
+      async listFiles() {
+        return [
+          {
+            id: "Notes/Hello.md",
+            path: "Notes/Hello.md",
+            md5: "abc123md5",
+            size: 8,
+            modifiedTime: 1000,
+          },
+        ];
+      },
+      async downloadFile() {
+        downloadCalls++;
+        return new TextEncoder().encode("hello v1");
+      },
+      async uploadFile(vaultPath, data, sha256) {
+        return {
+          id: vaultPath,
+          path: vaultPath,
+          sha256,
+          md5: "abc123md5",
+          size: data.length,
+          modifiedTime: 1000,
+        };
+      },
+      async deleteFile() {},
+    };
+
+    const engine = new SyncEngine({ fs, storage: md5Storage, deviceId: "linux" });
+    await engine.sync(); // First sync establishes baseline (1 download because remote had no sha256)
+    const firstDownloads = downloadCalls;
+    await engine.sync(); // Second sync sees unchanged MD5 -> 0 downloads!
+    assert.equal(downloadCalls, firstDownloads);
+  });
 });

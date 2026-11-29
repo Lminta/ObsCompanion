@@ -98,17 +98,17 @@ Or if you already cloned the repo:
 
 The setup window asks only for:
 1. **Obsidian vault path** (auto-detected from Obsidian's config, or pick via folder dialog)
-2. **Active agent** (auto-detected `agy` / `claude` / `codex`) and **Autostart at login** toggle (`systemd --user` vs manual)
-3. **Google Drive OAuth** (optional — click **Sign in with Google**, no manual token copy-pasting)
+2. **Active agent** (auto-detected `agy` / `claude` / `codex`), **Translate all text to English** toggle, and **Autostart at login** toggle (`systemd --user` vs manual)
+3. **Google Drive login (via `rclone`)** — click **Sign in to Google Drive** to sign in with your regular Google account in the browser (no Google Cloud Console, no Client ID / Client Secret!)
 
-Clicking **Install & Configure Everything** automatically writes `worker.json`, installs and enables the plugin in Obsidian with all credentials pre-filled, starts the worker service, and adds an **ObsCompanion** desktop launcher entry.
+Clicking **Install & Configure Everything** automatically writes `worker.json`, installs and enables the plugin in Obsidian with all settings pre-filled, starts the worker service, and adds an **ObsCompanion** desktop launcher entry.
 
 ### Android Setup
 
 1. Copy `manifest.json`, `main.js`, and `styles.css` from `packages/plugin/` into `<YourVault>/.obsidian/plugins/obs-companion/` and enable **ObsCompanion** in Obsidian.
-2. In the Linux setup window, click **Copy Google Drive JSON for Android** and paste it into the plugin's **Quick Import Google Drive JSON** setting.
-3. **Offline phone mode**: nothing else needed — captures queue into Google Drive and your PC worker processes them automatically.
-4. **Tablet with Omalauncher (Arch proot)**: run `node packages/worker/dist/cli.js init --vault /sdcard/... --host 0.0.0.0` and `start` inside proot to run agents locally on `127.0.0.1:27182`.
+2. Sync your Android vault folder with the same Google Drive folder (`ObsCompanion/<VaultName>`) using **Autosync for Google Drive (DriveSync)** or **FolderSync** (both provide normal 1-tap Google account sign-in).
+3. Captures written on Android queue automatically into `.obs-companion/inbox/` and sync via Google Drive — your Linux worker processes them with the AI agent and handles 3-way AI conflict merges automatically.
+4. *(Optional, for Omalauncher tablets with `/sdcard` mounted)*: you can also run `obs-companion-worker` + `rclone` locally inside Omalauncher Arch proot.
 
 ### Manual CLI Setup (Advanced)
 

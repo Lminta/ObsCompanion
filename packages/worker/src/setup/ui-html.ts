@@ -321,25 +321,34 @@ export function renderSetupHtml(): string {
       </div>
     </section>
 
-    <!-- 3. Google Drive -->
+    <!-- 3. Google Drive (rclone — zero Cloud Console!) -->
     <section class="card">
       <div class="card-header">
-        <h2 class="card-title">3. Google Drive Sync (опционально)</h2>
+        <h2 class="card-title">3. Google Drive Sync (обычный аккаунт через rclone)</h2>
         <span id="gdriveBadge" class="badge">Не подключён</span>
       </div>
-      <div class="row">
-        <input id="clientId" type="text" placeholder="Google OAuth Client ID" />
+      <div id="rcloneMissingHint" class="error-banner hidden">
+        Для входа в Google Drive без Google Cloud Console нужен <b>rclone</b>.<br />
+        Установи одной командой: <code>sudo pacman -S rclone</code> (Arch/Omarchy) или <code>sudo apt install rclone</code> (Ubuntu/Debian), затем нажми кнопку ниже.
       </div>
       <div class="row">
-        <input id="clientSecret" type="password" placeholder="Google OAuth Client Secret" />
-        <button id="oauthBtn" type="button">Войти в Google</button>
+        <input id="remoteFolder" type="text" placeholder="ObsCompanion/MyVault" />
+        <button id="rcloneAuthBtn" type="button">Войти в Google Drive</button>
       </div>
+      <span class="hint">
+        Откроет обычный вход в Google-аккаунт в браузере (через rclone) — никаких Client ID и Cloud Console.
+      </span>
       <details>
-        <summary>Где взять Client ID и Client Secret? (1 минута)</summary>
-        <p class="hint" style="margin:8px 0 0;">
-          Google Cloud Console → включи <b>Google Drive API</b> → OAuth consent screen (добавь свой Gmail в Test users) →
-          Credentials → Create OAuth Client ID (тип <b>Desktop app</b>).
-        </p>
+        <summary>Расширенно: свой Google Cloud OAuth Client ID (опционально)</summary>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;">
+          <div class="row">
+            <input id="clientId" type="text" placeholder="Google OAuth Client ID" />
+          </div>
+          <div class="row">
+            <input id="clientSecret" type="password" placeholder="Google OAuth Client Secret" />
+            <button id="oauthBtn" type="button">Войти через свой OAuth</button>
+          </div>
+        </div>
       </details>
     </section>
 
@@ -367,6 +376,8 @@ export function renderSetupHtml(): string {
   <script>
     const state = {
       activeAgent: "antigravity",
+      rclone: null,
+      rcloneConfigured: false,
       googleDrive: null,
       androidExportJson: null,
     };
@@ -422,8 +433,11 @@ export function renderSetupHtml(): string {
 
     function updateGDriveBadge() {
       const badge = $("gdriveBadge");
-      if (state.googleDrive && state.googleDrive.refreshToken) {
-        badge.textContent = "Подключён ✓";
+      if (state.rclone && state.rcloneConfigured) {
+        badge.textContent = "Подключён (rclone) ✓";
+        badge.className = "badge ok";
+      } else if (state.googleDrive && state.googleDrive.refreshToken) {
+        badge.textContent = "Подключён (OAuth) ✓";
         badge.className = "badge ok";
       } else {
         badge.textContent = "Не подключён";
@@ -470,6 +484,21 @@ export function renderSetupHtml(): string {
         state.activeAgent = "codex";
       }
 
+      if (data.config && data.config.rclone) {
+        state.rclone = data.config.rclone;
+        state.rcloneConfigured = Boolean(data.rcloneConfigured);
+        $("remoteFolder").value = data.config.rclone.remoteFolder || "";
+      } else if ($("vaultPath").value && !$("remoteFolder").value) {
+        const name = $("vaultPath").value.split("/").filter(Boolean).pop() || "Vault";
+        $("remoteFolder").value = "ObsCompanion/" + name;
+      }
+
+      if (!data.binaries.rclone) {
+        $("rcloneMissingHint").classList.remove("hidden");
+      } else {
+        $("rcloneMissingHint").classList.add("hidden");
+      }
+
       if (data.config && data.config.googleDrive) {
         state.googleDrive = data.config.googleDrive;
         $("clientId").value = data.config.googleDrive.clientId || "";
@@ -495,6 +524,44 @@ export function renderSetupHtml(): string {
         if (data.path) $("vaultPath").value = data.path;
       } finally {
         $("browseBtn").disabled = false;
+      }
+    };
+
+    $("rcloneAuthBtn").onclick = async () => {
+      showError("");
+      $("rcloneAuthBtn").disabled = true;
+      $("rcloneAuthBtn").textContent = "Ждём вход в браузере...";
+      try {
+        const res = await fetch("/api/rclone/auth/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            remoteFolder: $("remoteFolder").value.trim() || undefined,
+            vaultPath: $("vaultPath").value.trim() || undefined,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Не удалось запустить rclone authorize");
+
+        for (let i = 0; i < 120; i++) {
+          await new Promise((r) => setTimeout(r, 1500));
+          const stRes = await fetch("/api/rclone/auth/status");
+          const st = await stRes.json();
+          if (st.status === "done") {
+            state.rclone = st.rclone;
+            state.rcloneConfigured = true;
+            updateGDriveBadge();
+            break;
+          }
+          if (st.status === "error") {
+            throw new Error(st.error || "Ошибка авторизации через rclone");
+          }
+        }
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        $("rcloneAuthBtn").disabled = false;
+        $("rcloneAuthBtn").textContent = "Войти в Google Drive";
       }
     };
 
@@ -563,6 +630,12 @@ export function renderSetupHtml(): string {
             translateToEnglish: $("translateToEnglishToggle").checked,
             autostart: $("autostartToggle").checked,
             startNow: true,
+            rclone: state.rclone
+              ? {
+                  ...state.rclone,
+                  remoteFolder: $("remoteFolder").value.trim() || state.rclone.remoteFolder,
+                }
+              : undefined,
             googleDrive: state.googleDrive,
           }),
         });

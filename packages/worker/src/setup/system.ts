@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { AgentId, GoogleDriveCredentials } from "@obs-companion/core";
 import { createDefaultConfig, defaultConfigPath, saveWorkerConfig, type WorkerConfig } from "../config.ts";
+import type { RcloneSyncConfig } from "../sync/rclone.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -16,6 +17,7 @@ export interface DiscoveredVault {
 
 export interface DetectedBinaries {
   node: string;
+  rclone?: string;
   antigravity?: string;
   claude?: string;
   codex?: string;
@@ -35,6 +37,7 @@ export interface ApplySetupInput {
   startNow: boolean;
   host?: string;
   port?: number;
+  rclone?: RcloneSyncConfig | null;
   googleDrive?: GoogleDriveCredentials | null;
 }
 
@@ -86,13 +89,15 @@ export async function resolveBinaryPath(name: string): Promise<string | undefine
 }
 
 export async function detectAllBinaries(): Promise<DetectedBinaries> {
-  const [antigravity, claude, codex] = await Promise.all([
+  const [rclone, antigravity, claude, codex] = await Promise.all([
+    resolveBinaryPath("rclone"),
     resolveBinaryPath("agy"),
     resolveBinaryPath("claude"),
     resolveBinaryPath("codex"),
   ]);
   return {
     node: process.execPath,
+    rclone,
     antigravity,
     claude,
     codex,
@@ -443,6 +448,12 @@ export async function applyFullLinuxSetup(
   const port = input.port ?? existingCfg.port ?? 27182;
   const googleDrive =
     input.googleDrive !== undefined ? input.googleDrive || undefined : existingCfg.googleDrive;
+  const rclone =
+    input.rclone !== undefined
+      ? input.rclone
+        ? { ...input.rclone, binary: input.rclone.binary || binaries.rclone || "rclone" }
+        : undefined
+      : existingCfg.rclone;
 
   const config = createDefaultConfig({
     ...existingCfg,
@@ -456,6 +467,7 @@ export async function applyFullLinuxSetup(
       claude: binaries.claude,
       codex: binaries.codex,
     },
+    rclone,
     googleDrive,
   });
 

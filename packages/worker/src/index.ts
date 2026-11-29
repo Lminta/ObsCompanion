@@ -9,3 +9,4 @@ export * from "./poller.ts";
 export * from "./server.ts";
 export * from "./setup/system.ts";
 export * from "./setup/server.ts";
+export * from "./sync/rclone.ts";

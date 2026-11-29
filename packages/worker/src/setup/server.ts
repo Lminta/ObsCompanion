@@ -11,6 +11,12 @@ import {
 import { defaultConfigPath, loadWorkerConfig } from "../config.ts";
 import { NodeHttpClient } from "../node-adapters.ts";
 import {
+  type RcloneSyncConfig,
+  authorizeRcloneGoogleDrive,
+  defaultRcloneConfigPath,
+  isRcloneRemoteConfigured,
+} from "../sync/rclone.ts";
+import {
   type ApplySetupInput,
   applyFullLinuxSetup,
   detectAllBinaries,
@@ -32,6 +38,12 @@ interface OAuthState {
   redirectUri?: string;
   vaultFolderName?: string;
   googleDrive?: GoogleDriveCredentials;
+  error?: string;
+}
+
+interface RcloneAuthState {
+  status: "idle" | "pending" | "done" | "error";
+  rclone?: RcloneSyncConfig;
   error?: string;
 }
 
@@ -83,6 +95,7 @@ export async function runSetupApp(params: {
   let port = 0;
 
   let oauth: OAuthState = { status: "idle" };
+  let rcloneAuth: RcloneAuthState = { status: "idle" };
 
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? "GET";
@@ -105,13 +118,65 @@ export async function runSetupApp(params: {
           ? `http://${existingConfig.host === "0.0.0.0" ? "127.0.0.1" : existingConfig.host}:${existingConfig.port}`
           : "http://127.0.0.1:27182";
         const service = await getWorkerServiceStatus(workerUrl);
+        const rcloneConfigured = await isRcloneRemoteConfigured(existingConfig?.rclone);
 
         sendJson(res, 200, {
           vaults,
           binaries,
           config: existingConfig,
           service,
+          rcloneConfigured,
         });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/api/rclone/auth/start") {
+        const body = await readJson<{ remoteFolder?: string; vaultPath?: string }>(req);
+        const rcloneBin = await resolveBinaryPath("rclone");
+        if (!rcloneBin) {
+          sendJson(res, 400, {
+            error: "rclone не установлен. Установи его: sudo pacman -S rclone (или sudo apt install rclone) и попробуй снова.",
+          });
+          return;
+        }
+        const configFile = defaultRcloneConfigPath();
+        const remoteName = "obs-companion-gdrive";
+        const defaultFolder = body.vaultPath
+          ? `ObsCompanion/${path.basename(body.vaultPath)}`
+          : "ObsCompanion/Vault";
+        const remoteFolder = (body.remoteFolder || defaultFolder).trim();
+
+        rcloneAuth = { status: "pending" };
+        // Run rclone authorize in background so GUI can poll status cleanly
+        authorizeRcloneGoogleDrive({
+          binary: rcloneBin,
+          configPath: configFile,
+          remoteName,
+        })
+          .then((resAuth) => {
+            rcloneAuth = {
+              status: "done",
+              rclone: {
+                binary: rcloneBin,
+                configPath: resAuth.configPath,
+                remoteName: resAuth.remoteName,
+                remoteFolder,
+              },
+            };
+          })
+          .catch((err) => {
+            rcloneAuth = {
+              status: "error",
+              error: err instanceof Error ? err.message : String(err),
+            };
+          });
+
+        sendJson(res, 200, { started: true });
+        return;
+      }
+
+      if (method === "GET" && url.pathname === "/api/rclone/auth/status") {
+        sendJson(res, 200, rcloneAuth);
         return;
       }
 
