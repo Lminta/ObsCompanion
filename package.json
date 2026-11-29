@@ -12,7 +12,8 @@
     "typecheck": "npm run typecheck --workspace=@obs-companion/core && npm run typecheck --workspace=@obs-companion/worker && npm run typecheck --workspace=@obs-companion/plugin",
     "test": "node --test packages/core/test/*.test.ts packages/worker/test/*.test.ts",
     "dev:plugin": "npm run dev --workspace=@obs-companion/plugin",
-    "start:worker": "npm run start --workspace=@obs-companion/worker"
+    "start:worker": "npm run start --workspace=@obs-companion/worker",
+    "setup": "node packages/worker/dist/cli.js setup"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

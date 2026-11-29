@@ -1,0 +1,535 @@
+import { execFile, spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import type { AgentId, GoogleDriveCredentials } from "@obs-companion/core";
+import { createDefaultConfig, defaultConfigPath, saveWorkerConfig, type WorkerConfig } from "../config.ts";
+
+const execFileAsync = promisify(execFile);
+
+export interface DiscoveredVault {
+  name: string;
+  path: string;
+  open?: boolean;
+}
+
+export interface DetectedBinaries {
+  node: string;
+  antigravity?: string;
+  claude?: string;
+  codex?: string;
+}
+
+export interface WorkerServiceStatus {
+  running: boolean;
+  autostartEnabled: boolean;
+  systemdAvailable: boolean;
+}
+
+export interface ApplySetupInput {
+  vaultPath: string;
+  activeAgent: AgentId;
+  autostart: boolean;
+  startNow: boolean;
+  host?: string;
+  port?: number;
+  googleDrive?: GoogleDriveCredentials | null;
+}
+
+export interface ApplySetupStep {
+  id: string;
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface ApplySetupResult {
+  ok: boolean;
+  configPath: string;
+  workerUrl: string;
+  authToken: string;
+  steps: ApplySetupStep[];
+  androidExportJson?: string;
+}
+
+/** Find an executable in PATH + common user locations (including mise shims). */
+export async function resolveBinaryPath(name: string): Promise<string | undefined> {
+  const home = os.homedir();
+  const candidates = new Set<string>();
+
+  const envPath = process.env.PATH ?? "";
+  for (const dir of envPath.split(path.delimiter)) {
+    if (dir) candidates.add(path.join(dir, name));
+  }
+
+  for (const extraDir of [
+    path.join(home, ".local/share/mise/shims"),
+    path.join(home, ".local/bin"),
+    path.join(home, ".gemini/antigravity/bin"),
+    "/usr/local/bin",
+    "/usr/bin",
+  ]) {
+    candidates.add(path.join(extraDir, name));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      await fs.access(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // continue
+    }
+  }
+  return undefined;
+}
+
+export async function detectAllBinaries(): Promise<DetectedBinaries> {
+  const [antigravity, claude, codex] = await Promise.all([
+    resolveBinaryPath("agy"),
+    resolveBinaryPath("claude"),
+    resolveBinaryPath("codex"),
+  ]);
+  return {
+    node: process.execPath,
+    antigravity,
+    claude,
+    codex,
+  };
+}
+
+/** Reads Obsidian's global config to list existing vaults automatically. */
+export async function discoverObsidianVaults(
+  obsidianConfigPaths?: string[],
+): Promise<DiscoveredVault[]> {
+  const home = os.homedir();
+  const paths = obsidianConfigPaths ?? [
+    path.join(home, ".config/obsidian/obsidian.json"),
+    path.join(home, ".var/app/md.obsidian.Obsidian/config/obsidian/obsidian.json"),
+  ];
+
+  const found = new Map<string, DiscoveredVault>();
+
+  for (const cfgPath of paths) {
+    try {
+      const raw = await fs.readFile(cfgPath, "utf8");
+      const parsed = JSON.parse(raw) as {
+        vaults?: Record<string, { path?: string; open?: boolean }>;
+      };
+      if (!parsed.vaults) continue;
+
+      for (const entry of Object.values(parsed.vaults)) {
+        if (!entry.path) continue;
+        const resolved = path.resolve(entry.path);
+        try {
+          const st = await fs.stat(resolved);
+          if (st.isDirectory()) {
+            found.set(resolved, {
+              name: path.basename(resolved),
+              path: resolved,
+              open: entry.open,
+            });
+          }
+        } catch {
+          // Vault directory no longer exists on disk
+        }
+      }
+    } catch {
+      // Config not present
+    }
+  }
+
+  return Array.from(found.values()).sort((a, b) => Number(Boolean(b.open)) - Number(Boolean(a.open)));
+}
+
+/** Opens a native Linux folder picker dialog if zenity/kdialog/yad is installed. */
+export async function pickFolderNative(startDir = os.homedir()): Promise<string | null> {
+  const pickers: Array<{ bin: string; args: string[] }> = [
+    { bin: "zenity", args: ["--file-selection", "--directory", "--title=Выбери папку Obsidian Vault", `--filename=${startDir}/`] },
+    { bin: "kdialog", args: ["--getexistingdirectory", startDir, "--title", "Выбери папку Obsidian Vault"] },
+    { bin: "yad", args: ["--file", "--directory", "--title=Выбери папку Obsidian Vault", `--filename=${startDir}/`] },
+  ];
+
+  for (const picker of pickers) {
+    const resolved = await resolveBinaryPath(picker.bin);
+    if (!resolved) continue;
+    try {
+      const { stdout } = await execFileAsync(resolved, picker.args, { timeout: 120_000 });
+      const selected = stdout.trim();
+      return selected || null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Installs the compiled Obsidian plugin into `<vault>/.obsidian/plugins/obs-companion/`,
+ * writes pre-configured `data.json`, and enables `"obs-companion"` in `community-plugins.json`.
+ */
+export async function installAndConfigurePlugin(params: {
+  repoRoot: string;
+  vaultPath: string;
+  workerUrl: string;
+  workerToken: string;
+  activeAgent: AgentId;
+  googleDrive?: GoogleDriveCredentials | null;
+}): Promise<{ pluginDir: string; enabledInObsidian: boolean }> {
+  const srcPluginDir = path.join(params.repoRoot, "packages/plugin");
+  const obsidianDir = path.join(params.vaultPath, ".obsidian");
+  const targetPluginDir = path.join(obsidianDir, "plugins/obs-companion");
+
+  await fs.mkdir(targetPluginDir, { recursive: true });
+
+  for (const fileName of ["manifest.json", "main.js", "styles.css"]) {
+    const src = path.join(srcPluginDir, fileName);
+    await fs.copyFile(src, path.join(targetPluginDir, fileName));
+  }
+
+  // Merge with existing plugin data.json if present so user tweaks aren't lost
+  const dataJsonPath = path.join(targetPluginDir, "data.json");
+  let existingData: Record<string, unknown> = {};
+  try {
+    existingData = JSON.parse(await fs.readFile(dataJsonPath, "utf8")) as Record<string, unknown>;
+  } catch {
+    // First-time install
+  }
+
+  const nextData: Record<string, unknown> = {
+    deviceId: typeof existingData.deviceId === "string" ? existingData.deviceId : `linux-${os.hostname()}`,
+    syncIntervalSeconds:
+      typeof existingData.syncIntervalSeconds === "number" ? existingData.syncIntervalSeconds : 120,
+    syncOnStartup:
+      typeof existingData.syncOnStartup === "boolean" ? existingData.syncOnStartup : true,
+    extraIgnorePatterns:
+      typeof existingData.extraIgnorePatterns === "string" ? existingData.extraIgnorePatterns : "",
+    ...existingData,
+    activeAgent: params.activeAgent,
+    workerUrl: params.workerUrl,
+    workerToken: params.workerToken,
+    googleDrive: params.googleDrive ?? existingData.googleDrive ?? null,
+    syncEnabled: Boolean(params.googleDrive?.refreshToken || (existingData.googleDrive as GoogleDriveCredentials | null)?.refreshToken),
+  };
+
+  await fs.writeFile(dataJsonPath, JSON.stringify(nextData, null, 2), "utf8");
+
+  // Auto-enable obs-companion in .obsidian/community-plugins.json
+  const communityPluginsPath = path.join(obsidianDir, "community-plugins.json");
+  let enabledList: string[] = [];
+  try {
+    const parsed = JSON.parse(await fs.readFile(communityPluginsPath, "utf8")) as unknown;
+    if (Array.isArray(parsed)) {
+      enabledList = parsed.map(String);
+    }
+  } catch {
+    // File does not exist yet
+  }
+
+  if (!enabledList.includes("obs-companion")) {
+    enabledList.push("obs-companion");
+    await fs.writeFile(communityPluginsPath, JSON.stringify(enabledList, null, 2), "utf8");
+  }
+
+  return { pluginDir: targetPluginDir, enabledInObsidian: true };
+}
+
+function buildServicePathEnv(): string {
+  const home = os.homedir();
+  const dirs = new Set<string>([
+    path.dirname(process.execPath),
+    path.join(home, ".local/share/mise/shims"),
+    path.join(home, ".local/bin"),
+    path.join(home, ".gemini/antigravity/bin"),
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+  ]);
+  for (const d of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (d) dirs.add(d);
+  }
+  return Array.from(dirs).join(":");
+}
+
+const SERVICE_NAME = "obs-companion-worker.service";
+
+export async function getWorkerServiceStatus(
+  workerUrl = "http://127.0.0.1:27182",
+): Promise<WorkerServiceStatus> {
+  let systemdAvailable = false;
+  let autostartEnabled = false;
+  let serviceActive = false;
+
+  try {
+    const { stdout } = await execFileAsync("systemctl", ["--user", "is-enabled", SERVICE_NAME], {
+      timeout: 3000,
+    });
+    systemdAvailable = true;
+    autostartEnabled = stdout.trim() === "enabled";
+  } catch (err) {
+    const code = (err as { code?: string | number }).code;
+    if (code !== "ENOENT") {
+      systemdAvailable = true;
+    }
+  }
+
+  if (systemdAvailable) {
+    try {
+      const { stdout } = await execFileAsync("systemctl", ["--user", "is-active", SERVICE_NAME], {
+        timeout: 3000,
+      });
+      serviceActive = stdout.trim() === "active";
+    } catch {
+      serviceActive = false;
+    }
+  }
+
+  let httpAlive = false;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 800);
+    const res = await fetch(`${workerUrl.replace(/\/+$/, "")}/health`, { signal: ctrl.signal });
+    clearTimeout(timer);
+    httpAlive = res.ok;
+  } catch {
+    httpAlive = false;
+  }
+
+  return {
+    running: serviceActive || httpAlive,
+    autostartEnabled,
+    systemdAvailable,
+  };
+}
+
+export async function configureSystemdWorker(params: {
+  repoRoot: string;
+  configPath: string;
+  autostart: boolean;
+  startNow: boolean;
+}): Promise<{ detail: string }> {
+  const systemdDir = path.join(os.homedir(), ".config/systemd/user");
+  const servicePath = path.join(systemdDir, SERVICE_NAME);
+  const cliJs = path.join(params.repoRoot, "packages/worker/dist/cli.js");
+  const pathEnv = buildServicePathEnv();
+
+  const unitContent = `[Unit]
+Description=ObsCompanion AI Secretary & Google Drive Sync Worker
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=${process.execPath} ${cliJs} start --config ${params.configPath}
+Restart=on-failure
+RestartSec=5
+Environment=NODE_ENV=production
+Environment=PATH=${pathEnv}
+
+[Install]
+WantedBy=default.target
+`;
+
+  await fs.mkdir(systemdDir, { recursive: true });
+  await fs.writeFile(servicePath, unitContent, "utf8");
+
+  await execFileAsync("systemctl", ["--user", "daemon-reload"], { timeout: 10_000 });
+
+  if (params.autostart) {
+    await execFileAsync("systemctl", ["--user", "enable", SERVICE_NAME], { timeout: 10_000 });
+    await execFileAsync("systemctl", ["--user", "restart", SERVICE_NAME], { timeout: 10_000 });
+    return { detail: "Автозапуск включён и воркер запущен (systemd --user)" };
+  }
+
+  await execFileAsync("systemctl", ["--user", "disable", SERVICE_NAME], { timeout: 10_000 }).catch(
+    () => {},
+  );
+  if (params.startNow) {
+    await execFileAsync("systemctl", ["--user", "restart", SERVICE_NAME], { timeout: 10_000 });
+    return { detail: "Режим ручного запуска: воркер запущен на текущую сессию" };
+  }
+
+  await execFileAsync("systemctl", ["--user", "stop", SERVICE_NAME], { timeout: 10_000 }).catch(
+    () => {},
+  );
+  return { detail: "Режим ручного запуска: автозапуск отключён" };
+}
+
+export async function startWorkerManual(repoRoot: string, configPath: string): Promise<void> {
+  try {
+    await execFileAsync("systemctl", ["--user", "restart", SERVICE_NAME], { timeout: 10_000 });
+    return;
+  } catch {
+    // Fallback for environments without systemd user session (e.g. proot)
+    const cliJs = path.join(repoRoot, "packages/worker/dist/cli.js");
+    const child = spawn(process.execPath, [cliJs, "start", "--config", configPath], {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.unref();
+  }
+}
+
+export async function stopWorkerManual(): Promise<void> {
+  await execFileAsync("systemctl", ["--user", "stop", SERVICE_NAME], { timeout: 10_000 }).catch(
+    () => {},
+  );
+}
+
+const APP_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#181825"/>
+  <path d="M64 20 L98 44 L88 104 L40 104 L30 44 Z" fill="#7c3aed" opacity="0.9"/>
+  <path d="M64 36 L72 56 L92 64 L72 72 L64 92 L56 72 L36 64 L56 56 Z" fill="#f5e0dc"/>
+</svg>
+`;
+
+/** Installs a `.desktop` entry so ObsCompanion Setup appears in the Linux app launcher. */
+export async function installDesktopEntry(repoRoot: string): Promise<string> {
+  const home = os.homedir();
+  const appsDir = path.join(home, ".local/share/applications");
+  const iconDir = path.join(home, ".local/share/icons/hicolor/scalable/apps");
+  const iconPath = path.join(iconDir, "obs-companion.svg");
+  const desktopPath = path.join(appsDir, "obs-companion.desktop");
+  const setupScript = path.join(repoRoot, "setup.sh");
+
+  await fs.mkdir(appsDir, { recursive: true });
+  await fs.mkdir(iconDir, { recursive: true });
+  await fs.writeFile(iconPath, APP_ICON_SVG, "utf8");
+
+  const desktopContent = `[Desktop Entry]
+Type=Application
+Name=ObsCompanion
+Comment=AI Secretary & Google Drive Sync Setup for Obsidian
+Exec=${setupScript}
+Icon=${iconPath}
+Terminal=false
+Categories=Utility;Office;
+StartupNotify=true
+`;
+
+  await fs.writeFile(desktopPath, desktopContent, "utf8");
+  return desktopPath;
+}
+
+/** Runs the complete 1-click setup end-to-end. */
+export async function applyFullLinuxSetup(
+  repoRoot: string,
+  input: ApplySetupInput,
+  configPath = defaultConfigPath(),
+): Promise<ApplySetupResult> {
+  const steps: ApplySetupStep[] = [];
+  const vaultPath = path.resolve(input.vaultPath.trim());
+
+  // Validate vault directory
+  const st = await fs.stat(vaultPath).catch(() => null);
+  if (!st || !st.isDirectory()) {
+    throw new Error(`Папка vault не найдена: ${vaultPath}`);
+  }
+
+  // Preserve existing authToken & googleDrive if re-running setup
+  let existingCfg: Partial<WorkerConfig> = {};
+  try {
+    existingCfg = JSON.parse(await fs.readFile(configPath, "utf8")) as Partial<WorkerConfig>;
+  } catch {
+    // Fresh config
+  }
+
+  const binaries = await detectAllBinaries();
+  const host = input.host ?? existingCfg.host ?? "127.0.0.1";
+  const port = input.port ?? existingCfg.port ?? 27182;
+  const googleDrive =
+    input.googleDrive !== undefined ? input.googleDrive || undefined : existingCfg.googleDrive;
+
+  const config = createDefaultConfig({
+    ...existingCfg,
+    vaultPath,
+    activeAgent: input.activeAgent,
+    host,
+    port,
+    binaries: {
+      antigravity: binaries.antigravity,
+      claude: binaries.claude,
+      codex: binaries.codex,
+    },
+    googleDrive,
+  });
+
+  await saveWorkerConfig(config, configPath);
+  steps.push({
+    id: "worker-config",
+    label: "Конфигурация воркера",
+    ok: true,
+    detail: `Сохранено в ${configPath}`,
+  });
+
+  const workerUrl = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`;
+
+  // Install & auto-configure Obsidian plugin + enable in community-plugins.json
+  const pluginRes = await installAndConfigurePlugin({
+    repoRoot,
+    vaultPath,
+    workerUrl,
+    workerToken: config.authToken,
+    activeAgent: config.activeAgent,
+    googleDrive: config.googleDrive ?? null,
+  });
+  steps.push({
+    id: "obsidian-plugin",
+    label: "Плагин Obsidian",
+    ok: true,
+    detail: `Установлен, настроен и включён в ${pluginRes.pluginDir}`,
+  });
+
+  // Configure systemd autostart or manual launch
+  try {
+    const sysRes = await configureSystemdWorker({
+      repoRoot,
+      configPath,
+      autostart: input.autostart,
+      startNow: input.startNow,
+    });
+    steps.push({
+      id: "worker-service",
+      label: "Служба воркера",
+      ok: true,
+      detail: sysRes.detail,
+    });
+  } catch (err) {
+    // Fallback when systemd user bus isn't available (e.g., containers/proot)
+    if (input.startNow || input.autostart) {
+      await startWorkerManual(repoRoot, configPath);
+    }
+    steps.push({
+      id: "worker-service",
+      label: "Служба воркера",
+      ok: true,
+      detail: `systemd недоступен (${err instanceof Error ? err.message : String(err)}) — воркер запущен напрямую`,
+    });
+  }
+
+  // Install app launcher shortcut
+  try {
+    const desktopPath = await installDesktopEntry(repoRoot);
+    steps.push({
+      id: "desktop-entry",
+      label: "Ярлык приложения",
+      ok: true,
+      detail: `Добавлен в меню приложений (${desktopPath})`,
+    });
+  } catch (err) {
+    steps.push({
+      id: "desktop-entry",
+      label: "Ярлык приложения",
+      ok: false,
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+
+  return {
+    ok: steps.every((s) => s.ok),
+    configPath,
+    workerUrl,
+    authToken: config.authToken,
+    steps,
+    androidExportJson: config.googleDrive ? JSON.stringify(config.googleDrive, null, 2) : undefined,
+  };
+}

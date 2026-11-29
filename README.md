@@ -82,12 +82,35 @@ ObsCompanion/
 
 ## Quick Start
 
-### Prerequisites
-- **Node.js 22+** (tested on Node 26)
-- At least one supported agent CLI installed and signed in: `agy`, `claude`, or `codex`
-- (Optional, for sync) A Google Cloud project with **Google Drive API** enabled and a **Desktop OAuth 2.0 Client ID**
+### One-Click Setup on Linux (Recommended)
 
-### 1. Clone, Install, Build & Test
+Run a single command — it downloads, builds, adds **ObsCompanion** to your app launcher, and opens a sleek setup window:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Lminta/ObsCompanion/main/install.sh | bash
+```
+
+Or if you already cloned the repo:
+
+```bash
+./setup.sh
+```
+
+The setup window asks only for:
+1. **Obsidian vault path** (auto-detected from Obsidian's config, or pick via folder dialog)
+2. **Active agent** (auto-detected `agy` / `claude` / `codex`) and **Autostart at login** toggle (`systemd --user` vs manual)
+3. **Google Drive OAuth** (optional — click **Sign in with Google**, no manual token copy-pasting)
+
+Clicking **Install & Configure Everything** automatically writes `worker.json`, installs and enables the plugin in Obsidian with all credentials pre-filled, starts the worker service, and adds an **ObsCompanion** desktop launcher entry.
+
+### Android Setup
+
+1. Copy `manifest.json`, `main.js`, and `styles.css` from `packages/plugin/` into `<YourVault>/.obsidian/plugins/obs-companion/` and enable **ObsCompanion** in Obsidian.
+2. In the Linux setup window, click **Copy Google Drive JSON for Android** and paste it into the plugin's **Quick Import Google Drive JSON** setting.
+3. **Offline phone mode**: nothing else needed — captures queue into Google Drive and your PC worker processes them automatically.
+4. **Tablet with Omalauncher (Arch proot)**: run `node packages/worker/dist/cli.js init --vault /sdcard/... --host 0.0.0.0` and `start` inside proot to run agents locally on `127.0.0.1:27182`.
+
+### Manual CLI Setup (Advanced)
 
 ```bash
 git clone https://github.com/Lminta/ObsCompanion.git
@@ -95,52 +118,12 @@ cd ObsCompanion
 npm install
 npm run build
 npm test
-```
 
-### 2. Initialize & Start the Worker (Linux PC or Omalauncher Arch proot)
-
-```bash
-# Create ~/.config/obs-companion/worker.json with a generated Bearer token
-node packages/worker/dist/cli.js init \
-  --vault /path/to/your/ObsidianVault \
-  --agent antigravity
-# Tip for Omalauncher proot: pass --host 0.0.0.0 if Android WebView cannot reach 127.0.0.1
-
-# Connect Google Drive via local OAuth2 loopback (also prints a JSON snippet for Android!)
-node packages/worker/dist/cli.js oauth-gdrive \
-  --client-id "YOUR_CLIENT_ID.apps.googleusercontent.com" \
-  --client-secret "YOUR_CLIENT_SECRET"
-
-# Start the local bridge + Google Drive background poller
+# Manual worker init + Google Drive OAuth + start
+node packages/worker/dist/cli.js init --vault /path/to/ObsidianVault --agent antigravity
+node packages/worker/dist/cli.js oauth-gdrive --client-id "YOUR_CLIENT_ID" --client-secret "YOUR_CLIENT_SECRET"
 node packages/worker/dist/cli.js start
 ```
-
-#### Optional: Run as a Linux `systemd --user` Service
-
-```bash
-mkdir -p ~/.config/systemd/user
-cp deploy/obs-companion-worker.service ~/.config/systemd/user/
-# Edit ExecStart path in ~/.config/systemd/user/obs-companion-worker.service to match your clone path
-systemctl --user daemon-reload
-systemctl --user enable --now obs-companion-worker.service
-```
-
-### 3. Install the Obsidian Plugin (Linux & Android)
-
-**Linux:**
-```bash
-./scripts/install-plugin.sh /path/to/your/ObsidianVault
-```
-
-**Android:**
-Copy these three files into `<YourVault>/.obsidian/plugins/obs-companion/`:
-- `packages/plugin/manifest.json`
-- `packages/plugin/main.js`
-- `packages/plugin/styles.css`
-
-Then restart Obsidian, enable **ObsCompanion** under *Settings → Community Plugins*, and configure:
-1. **Worker URL & Bearer Token** (from `~/.config/obs-companion/worker.json`) if running a local worker on that device.
-2. **Google Drive Config**: paste the JSON output from `obs-companion-worker oauth-gdrive` into **Quick Import Google Drive JSON** (no mobile OAuth browser friction required — though direct `obsidian://obs-companion-oauth` PKCE login is also supported).
 
 ---
 

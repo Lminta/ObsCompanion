@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+import {
+  discoverObsidianVaults,
+  installAndConfigurePlugin,
+} from "../src/setup/system.ts";
+
+describe("@obs-companion/worker Linux auto-setup", () => {
+  let tmpDir = "";
+  let fakeVault = "";
+  let fakeRepo = "";
+
+  before(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "obs-companion-setup-"));
+    fakeVault = path.join(tmpDir, "MyVault");
+    fakeRepo = path.join(tmpDir, "Repo");
+    await fs.mkdir(path.join(fakeVault, ".obsidian"), { recursive: true });
+    await fs.mkdir(path.join(fakeRepo, "packages/plugin"), { recursive: true });
+
+    await fs.writeFile(path.join(fakeRepo, "packages/plugin/manifest.json"), '{"id":"obs-companion"}');
+    await fs.writeFile(path.join(fakeRepo, "packages/plugin/main.js"), "// bundle");
+    await fs.writeFile(path.join(fakeRepo, "packages/plugin/styles.css"), "/* css */");
+  });
+
+  after(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it("discovers existing vaults from obsidian.json and skips missing ones", async () => {
+    const obsJson = path.join(tmpDir, "obsidian.json");
+    await fs.writeFile(
+      obsJson,
+      JSON.stringify({
+        vaults: {
+          a: { path: path.join(tmpDir, "DeletedVault"), open: false },
+          b: { path: fakeVault, open: true },
+        },
+      }),
+    );
+
+    const vaults = await discoverObsidianVaults([obsJson]);
+    assert.equal(vaults.length, 1);
+    assert.equal(vaults[0].name, "MyVault");
+    assert.equal(vaults[0].path, fakeVault);
+    assert.equal(vaults[0].open, true);
+  });
+
+  it("installs plugin, pre-fills data.json, and enables it in community-plugins.json without touching other plugins", async () => {
+    const communityPath = path.join(fakeVault, ".obsidian/community-plugins.json");
+    await fs.writeFile(communityPath, JSON.stringify(["dataview", "templater"]));
+
+    const res = await installAndConfigurePlugin({
+      repoRoot: fakeRepo,
+      vaultPath: fakeVault,
+      workerUrl: "http://127.0.0.1:27182",
+      workerToken: "secret-abc",
+      activeAgent: "antigravity",
+      googleDrive: {
+        clientId: "cid",
+        refreshToken: "rtok",
+        rootFolderName: "ObsCompanion",
+        vaultFolderName: "MyVault",
+      },
+    });
+
+    assert.equal(res.enabledInObsidian, true);
+
+    const enabled = JSON.parse(await fs.readFile(communityPath, "utf8")) as string[];
+    assert.deepEqual(enabled, ["dataview", "templater", "obs-companion"]);
+
+    const data = JSON.parse(
+      await fs.readFile(path.join(res.pluginDir, "data.json"), "utf8"),
+    ) as Record<string, unknown>;
+    assert.equal(data.workerToken, "secret-abc");
+    assert.equal(data.activeAgent, "antigravity");
+    assert.equal(data.syncEnabled, true);
+  });
+});

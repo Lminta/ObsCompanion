@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import http from "node:http";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AgentId } from "@obs-companion/core";
 import {
   buildGoogleAuthUrl,
@@ -18,6 +19,7 @@ import {
 import { NodeHttpClient } from "./node-adapters.ts";
 import { WorkerRuntime } from "./poller.ts";
 import { createWorkerServer } from "./server.ts";
+import { runSetupApp } from "./setup/server.ts";
 
 function parseArgs(argv: string[]): { command: string; flags: Record<string, string> } {
   const args = argv.slice(2);
@@ -46,6 +48,10 @@ function printHelp(): void {
   console.log(`ObsCompanion Worker CLI
 
 Commands:
+  setup [--config <path>] [--no-open]
+      Open the one-click GUI setup window (auto-detects Obsidian vaults & agents,
+      installs/enables plugin, configures Google Drive OAuth & systemd autostart).
+
   init --vault <path> [--agent antigravity|claude|codex] [--host 127.0.0.1] [--port 27182] [--config <path>]
       Create initial worker.json config with a random Bearer token.
 
@@ -208,6 +214,16 @@ async function main(): Promise<void> {
 
   if (command === "help" || flags.help === "true") {
     printHelp();
+    return;
+  }
+  if (command === "setup") {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const repoRoot = path.resolve(here, "../../..");
+    await runSetupApp({
+      repoRoot,
+      configPath,
+      noOpen: flags["no-open"] === "true",
+    });
     return;
   }
   if (command === "init") {

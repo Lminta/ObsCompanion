@@ -7,3 +7,5 @@ export * from "./agents/codex.ts";
 export * from "./agents/registry.ts";
 export * from "./poller.ts";
 export * from "./server.ts";
+export * from "./setup/system.ts";
+export * from "./setup/server.ts";
