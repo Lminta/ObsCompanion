@@ -1,8 +1,10 @@
 import type { MergeRequest } from "../types.ts";
+import { SECRETARY_SCOPE } from "./secretary.ts";
 
 export function buildMergePrompt(req: MergeRequest): string {
   const sections: string[] = [
-    "You are an AI sync conflict resolution agent for an Obsidian vault.",
+    SECRETARY_SCOPE,
+    "Reconcile existing note versions. Preserve source text already present, including any code examples in those versions.",
     "",
     "## Task",
     `Merge two diverged versions of the Markdown note \`${req.filePath}\` into a single, clean, coherent file.`,

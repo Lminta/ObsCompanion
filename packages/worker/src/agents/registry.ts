@@ -23,7 +23,7 @@ import {
 } from "@obs-companion/core";
 import type { WorkerConfig } from "../config.ts";
 import { NodeVaultFS } from "../node-adapters.ts";
-import { appendCaptureNote, captureNotePaths, originalSourceLink } from "../capture-notes.ts";
+import { captureNoteContext, saveCaptureDrafts } from "../capture-notes.ts";
 import { AntigravityAdapter } from "./antigravity.ts";
 import type { AgentAdapter } from "./base.ts";
 import { ClaudeAdapter } from "./claude.ts";
@@ -116,13 +116,11 @@ export class AgentRegistry {
 
   async processCapture(request: CaptureRequest, onAgentTime?: (ms: number) => void): Promise<AgentOutcome> {
     const adapter = this.getAdapter(request.agent);
+    return this.withScratchSpace(async (scratch) => {
+      let audioFilePath: string | undefined;
+      let sourcePath: string | undefined;
+      let file: Parameters<typeof buildSecretaryPrompt>[0]["file"];
 
-    let tempDir: string | undefined;
-    let resolvedAudioPath: string | undefined;
-    let sourcePath: string | undefined;
-    let file: Parameters<typeof buildSecretaryPrompt>[0]["file"];
-
-    try {
       if (request.file && request.audio) throw new Error("Send one attached file or voice recording per capture.");
       if (request.source === "file" && !request.file) throw new Error("The capture is missing its source file.");
       if (request.file) {
@@ -140,9 +138,10 @@ export class AgentRegistry {
         const documentText = kind === "text" ? decodeSourceDocument(bytes) : undefined;
 
         sourcePath = await this.retainSource(request.id, fileName, bytes);
-        const source = this.vaultFs.resolvePath(sourcePath);
+        const source = path.join(scratch, path.basename(sourcePath));
+        if (kind !== "text") await fs.writeFile(source, bytes, { mode: 0o600 });
         file = { kind, path: source, name: fileName, text: documentText };
-        if (kind === "audio") resolvedAudioPath = source;
+        if (kind === "audio") audioFilePath = source;
       }
 
       if (request.audio) {
@@ -153,59 +152,56 @@ export class AgentRegistry {
           };
         }
         const { vaultPath, base64, fileName } = request.audio;
-        const audioName = path.basename(fileName || "voice.webm");
-        if (vaultPath) {
-          if (!vaultPath.startsWith(`${INBOX_DIR}/`) || path.posix.dirname(vaultPath) !== INBOX_DIR) {
-            throw new Error("Invalid vault inbox audio path.");
-          }
-          resolvedAudioPath = await this.vaultFs.resolveSafePath(vaultPath);
-          await fs.access(resolvedAudioPath);
-        }
+        const audioName = path.basename(retainedSourcePath(request.id, fileName || "voice.webm"));
+        if (vaultPath && path.posix.dirname(vaultPath) !== INBOX_DIR) throw new Error("Invalid vault inbox audio path.");
+        const bytes = vaultPath
+          ? await fs.readFile(await this.vaultFs.resolveSafePath(vaultPath))
+          : base64ToBytes(base64 ?? "");
+        const error = sourceFileError("audio", bytes.byteLength, adapter.capabilities);
+        if (error) throw new Error(error);
         if (request.retainAudio) {
-          const bytes = resolvedAudioPath ? await fs.readFile(resolvedAudioPath) : base64ToBytes(base64 ?? "");
-          const error = sourceFileError("audio", bytes.byteLength, adapter.capabilities);
-          if (error) throw new Error(error);
           sourcePath = await this.retainSource(request.id, audioName, bytes);
-          resolvedAudioPath = this.vaultFs.resolvePath(sourcePath);
-        } else if (!resolvedAudioPath && base64) {
-          tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "obs-companion-audio-"));
-          resolvedAudioPath = path.join(tempDir, audioName);
-          await fs.writeFile(resolvedAudioPath, base64ToBytes(base64));
         }
+        audioFilePath = path.join(scratch, audioName);
+        await fs.writeFile(audioFilePath, bytes, { mode: 0o600 });
       }
 
-      const customRules = await this.readCustomRules();
+      const [customRules, relatedNotes] = await Promise.all([
+        this.readCustomRules(),
+        captureNoteContext(this.vaultFs, [request.text, file?.text, request.file?.fileName].filter(Boolean).join(" ")),
+      ]);
       const prompt = buildSecretaryPrompt({
         request,
-        customRules,
-        audioFilePath: resolvedAudioPath,
+        customRules: customRules?.slice(0, 8000),
+        relatedNotes,
+        audioFilePath,
         file,
         translateToEnglish: request.translateToEnglish ?? this.config.translateToEnglish,
       });
 
       const started = performance.now();
-      let outcome = await adapter.runSecretary({
-        vaultPath: this.config.vaultPath,
+      const outcome = await adapter.runSecretary({
+        vaultPath: scratch,
         prompt,
         timeoutMs: this.config.agentTimeoutMs,
-        audioFilePath: resolvedAudioPath,
+        mediaFilePath: audioFilePath ?? (file?.kind === "video" ? file.path : undefined),
         imageFilePath: file?.kind === "image" ? file.path : undefined,
+        capture: true,
       }).finally(() => onAgentTime?.(Math.round(performance.now() - started)));
 
-      if (sourcePath && outcome.status === "done") {
-        const link = originalSourceLink(sourcePath);
-        const notes = captureNotePaths(outcome);
-        const linked = await Promise.allSettled(notes.map((note) =>
-          appendCaptureNote(this.vaultFs, note, (current) => current.includes(link) ? undefined : link),
-        ));
-        if (!notes.length || linked.some((result) => result.status === "rejected")) {
-          outcome = { ...outcome, summary: `${outcome.summary} Original saved at ${sourcePath}. Some note links could not be added.` };
-        }
+      if (outcome.status !== "done") return outcome;
+      const isAudioOrVideo = Boolean(audioFilePath || file?.kind === "video");
+      if (isAudioOrVideo && !outcome.transcript?.trim()) {
+        throw new Error("The agent did not return a transcript for the recording.");
       }
-      return outcome;
-    } finally {
-      if (tempDir) await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
-    }
+      return saveCaptureDrafts({
+        vault: this.vaultFs, outcome, captureId: request.id,
+        indexedNotes: new Set(relatedNotes.map(({ path }) => path)),
+        sources: [request.text, file?.text, isAudioOrVideo ? outcome.transcript : undefined]
+          .filter((source): source is string => typeof source === "string" && source.length > 0),
+        sourcePath,
+      });
+    });
   }
 
   private async retainSource(id: string, name: string, bytes: Uint8Array): Promise<string> {
@@ -228,14 +224,15 @@ export class AgentRegistry {
   }
 
   async generateText(prompt: string, agent?: AgentId): Promise<AgentOutcome> {
+    return this.withScratchSpace((vaultPath) => this.getAdapter(agent).runSecretary({
+      vaultPath, prompt, timeoutMs: this.config.agentTimeoutMs,
+    }));
+  }
+
+  private async withScratchSpace<T>(run: (directory: string) => Promise<T>): Promise<T> {
     const vaultPath = await fs.mkdtemp(path.join(os.tmpdir(), "obs-companion-generate-"));
     try {
-      return await this.getAdapter(agent).runSecretary({
-        vaultPath,
-        prompt,
-        timeoutMs: this.config.agentTimeoutMs,
-        readOnly: true,
-      });
+      return await run(vaultPath);
     } finally {
       await fs.rm(vaultPath, { recursive: true, force: true }).catch(() => {});
     }
@@ -244,10 +241,8 @@ export class AgentRegistry {
   async processMerge(request: MergeRequest): Promise<MergeOutcome> {
     const adapter = this.getAdapter(request.agent);
     const prompt = buildMergePrompt(request);
-    return adapter.runMerge({
-      vaultPath: this.config.vaultPath,
-      prompt,
-      timeoutMs: this.config.agentTimeoutMs,
-    });
+    return this.withScratchSpace((vaultPath) => adapter.runMerge({
+      vaultPath, prompt, timeoutMs: this.config.agentTimeoutMs,
+    }));
   }
 }

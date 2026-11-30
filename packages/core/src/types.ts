@@ -58,12 +58,23 @@ export interface CaptureRequest {
   deviceId: string;
 }
 
+export interface SecretaryNoteDraft {
+  path: string;
+  mode: "create" | "append";
+  markdown: string;
+  topic?: boolean;
+  rawExcerpt?: string;
+}
+
 export type AgentOutcome =
   | {
       status: "done";
       summary: string;
       createdFiles: string[];
       modifiedFiles: string[];
+      noteDrafts?: SecretaryNoteDraft[];
+      transcript?: string;
+      example?: string;
       topicFiles?: string[];
       commentary?: Array<{ note: number; text: string }>;
       organization?: Array<{ note: number; links: number[] }>;

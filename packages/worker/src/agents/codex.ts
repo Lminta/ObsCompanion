@@ -3,6 +3,7 @@ import type { CaptureEffort } from "../config.ts";
 import {
   type AgentAdapter,
   type AgentRunContext,
+  type ExecResult,
   checkBinary,
   execProcess,
   parseMergeOutcome,
@@ -36,16 +37,23 @@ export class CodexAdapter implements AgentAdapter {
     const effortArgs = this.captureEffort === "default"
       ? []
       : ["-c", `model_reasoning_effort=${JSON.stringify(this.captureEffort)}`];
-    const res = await execProcess(
+    const fastArgs = this.fastMode && ctx.capture ? ["-c", 'service_tier="fast"'] : [];
+    return parseSecretaryOutcome(await this.run(ctx, [...effortArgs, ...fastArgs]), this.displayName);
+  }
+
+  async runMerge(ctx: AgentRunContext): Promise<MergeOutcome> {
+    return parseMergeOutcome(await this.run(ctx, []), this.displayName);
+  }
+
+  private run(ctx: AgentRunContext, runArgs: string[]): Promise<ExecResult> {
+    return execProcess(
       this.binary,
       [
-        "exec",
-        "--sandbox",
-        ctx.readOnly ? "read-only" : "workspace-write",
-        "-c",
-        'approval_policy="never"',
-        ...effortArgs,
-        ...(this.fastMode && !ctx.readOnly ? ["-c", 'service_tier="fast"'] : []),
+        "exec", "--sandbox", "read-only", "--ignore-user-config", "--ignore-rules", "--ephemeral",
+        "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "multi_agent",
+        "--disable", "apps", "--disable", "plugins", "--disable", "remote_plugin", "--disable", "hooks",
+        "-c", 'approval_policy="never"', "-c", 'web_search="disabled"',
+        ...runArgs,
         "--skip-git-repo-check",
         "-C",
         ctx.vaultPath,
@@ -58,27 +66,5 @@ export class CodexAdapter implements AgentAdapter {
         stdin: ctx.prompt,
       },
     );
-    return parseSecretaryOutcome(res, this.displayName);
-  }
-
-  async runMerge(ctx: AgentRunContext): Promise<MergeOutcome> {
-    const res = await execProcess(
-      this.binary,
-      [
-        "exec",
-        "--sandbox",
-        "read-only",
-        "--skip-git-repo-check",
-        "-C",
-        ctx.vaultPath,
-        "-",
-      ],
-      {
-        cwd: ctx.vaultPath,
-        timeoutMs: ctx.timeoutMs,
-        stdin: ctx.prompt,
-      },
-    );
-    return parseMergeOutcome(res, this.displayName);
   }
 }

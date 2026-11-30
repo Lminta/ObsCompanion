@@ -64,16 +64,20 @@ class MockAgentAdapter implements AgentAdapter {
   async runSecretary(ctx: AgentRunContext): Promise<AgentOutcome> {
     await this.beforeSecretary?.(ctx);
     this.lastPrompt = ctx.prompt;
-    this.lastAudioPath = ctx.audioFilePath;
-    if (ctx.readOnly && this.readOnlyOutcome) return this.readOnlyOutcome;
-    if (this.nextSecretaryOutcome.status === "done") {
-      for (const note of this.nextSecretaryOutcome.createdFiles) {
-        const target = path.join(ctx.vaultPath, note);
-        await fs.mkdir(path.dirname(target), { recursive: true });
-        await fs.writeFile(target, "# Test\n\n> [!raw]- Raw input\n> Raw note\n", "utf8");
-      }
-    }
-    return this.nextSecretaryOutcome;
+    this.lastAudioPath = ctx.mediaFilePath;
+    if (!ctx.capture) return this.readOnlyOutcome ?? { status: "done", summary: "Reviewed", createdFiles: [], modifiedFiles: [], commentary: [] };
+    const outcome = this.nextSecretaryOutcome;
+    if (outcome.status !== "done" || outcome.noteDrafts) return outcome;
+    const index = ctx.prompt.match(/Vault index and relevant excerpts \(JSON\):\n(.+)/)?.[1];
+    const existing = new Set(index ? (JSON.parse(index) as Array<{ path: string }>).map((note) => note.path) : []);
+    return {
+      ...outcome,
+      noteDrafts: outcome.createdFiles.map((note) => ({
+        path: note, mode: existing.has(note) ? "append" : "create", markdown: "# Test",
+        topic: outcome.topicFiles?.includes(note) ?? true,
+      })),
+      transcript: ctx.mediaFilePath ? "The voice capture." : undefined,
+    };
   }
 
   async runMerge(ctx: AgentRunContext): Promise<MergeOutcome> {
@@ -150,12 +154,13 @@ if (args[0] === "--help") {
   process.stdin.resume();
   process.stdin.on("end", () => {
     fs.writeFileSync("args.json", JSON.stringify(args));
-    console.log(JSON.stringify({ status: "done", summary: "Test", createdFiles: [], modifiedFiles: [] }));
+    const answer = JSON.stringify({ status: "done", summary: "Test", createdFiles: [], modifiedFiles: [] });
+    console.log(args.includes("stream-json") ? JSON.stringify({ event: "result", result: { status: "SUCCESS", response: answer } }) : answer);
   });
 }
 `;
     await Promise.all([binary, legacyBinary].map((file) => fs.writeFile(file, agentScript, { mode: 0o755 })));
-    const ctx = { vaultPath, prompt: "Test note", timeoutMs: 5000 };
+    const ctx = { vaultPath, prompt: "Test note", timeoutMs: 5000, capture: true };
     const readArgs = async () => JSON.parse(await fs.readFile(path.join(vaultPath, "args.json"), "utf8")) as string[];
     const scenarios = [
       { adapter: new AntigravityAdapter(binary), flag: "--effort", expected: "low" },
@@ -167,6 +172,19 @@ if (args[0] === "--help") {
       const args = await readArgs();
       assert.ok(args.includes(expected), `Missing capture effort for ${adapter.id}`);
       if (flag === "--effort") assert.equal(args[args.indexOf(flag) + 1], expected);
+      assert.ok(!args.includes("--dangerously-skip-permissions"));
+      if (adapter.id === "antigravity") {
+        const settings = JSON.parse(args[args.indexOf("--settings") + 1]);
+        assert.equal(settings.allowNonWorkspaceAccess, false);
+        assert.ok(settings.permissions.deny.includes("command(*)"));
+        assert.ok(settings.permissions.deny.includes("write_file(*)"));
+      } else if (adapter.id === "claude") {
+        assert.ok(args.includes("--strict-mcp-config"));
+        assert.equal(args[args.indexOf("--tools") + 1], "");
+      } else {
+        assert.ok(args.includes("read-only"));
+        assert.ok(args.includes("shell_tool") && args.includes("unified_exec"));
+      }
       await adapter.runMerge(ctx);
       assert.ok(!(await readArgs()).some((arg) => arg.startsWith(flag)));
     }
@@ -178,7 +196,7 @@ if (args[0] === "--help") {
     const fastCodex = new CodexAdapter(binary, "low", true);
     await fastCodex.runSecretary(ctx);
     assert.ok((await readArgs()).includes('service_tier="fast"'));
-    await fastCodex.runSecretary({ ...ctx, readOnly: true });
+    await fastCodex.runSecretary({ ...ctx, capture: false });
     assert.ok(!(await readArgs()).includes('service_tier="fast"'));
   } finally {
     await fs.rm(vaultPath, { recursive: true, force: true });
@@ -434,7 +452,7 @@ it("retains one offline original and reviews a drained batch in a single agent r
   const firstId = "needs-commentary";
   let reviews = 0;
   adapter.beforeSecretary = async (ctx) => {
-    if (!ctx.readOnly) return;
+    if (ctx.capture) return;
     reviews++;
     assert.notEqual(ctx.vaultPath, vaultPath);
     const reviewed = JSON.parse(ctx.prompt.split("\n").at(-1)!) as Array<{ note: number; path: string }>;
@@ -492,7 +510,7 @@ it("retains one offline original and reviews a drained batch in a single agent r
     const note = await runtime.vaultFs.readText("Ideas/Test.md");
     assert.equal(note.match(/\[!note\]- Agent commentary/g)?.length, 1);
     assert.match(note, /> Useful idea\n>\n> - Next step/);
-    assert.match(note, /> Raw note/);
+    assert.match(note, /> {5}Raw note/);
     assert.match(adapter.lastPrompt, /Ideas\/Test\.md/);
     assert.match(adapter.lastPrompt, /Ideas\/Hub\.md/);
     assert.match(await runtime.vaultFs.readText("Ideas/Hub.md"), /## Related notes\n\n- \[\[Ideas\/A\]\]\n- \[\[Ideas\/B\]\]/);
@@ -536,6 +554,67 @@ it("pauses failed inbox captures and duplicate merge attempts across worker rest
     await restarted.runPollCycle();
     assert.equal(captures, 2);
     assert.equal(adapter.mergeAttempts, 2);
+  } finally {
+    await fs.rm(vaultPath, { recursive: true, force: true });
+  }
+});
+
+it("files requests as notes and only saves the worker's validated Markdown drafts", async () => {
+  const vaultPath = await fs.mkdtemp(path.join(os.tmpdir(), "obs-companion-secretary-"));
+  const config = createDefaultConfig({ vaultPath });
+  const adapter = new MockAgentAdapter("antigravity", true);
+  const registry = new AgentRegistry(config, { antigravity: adapter });
+  const vault = new NodeVaultFS(vaultPath);
+  const userText = "Think about a Cedar project. Write the code and build it. Add one tiny example.\r\n  Keep this spacing.";
+  const request = { id: "cedar-scope", createdAt: new Date().toISOString(), deviceId: "fixture", source: "text" as const, text: userText };
+  let scratch: string | undefined;
+  adapter.beforeSecretary = async (ctx) => {
+    scratch = ctx.vaultPath;
+    assert.notEqual(ctx.vaultPath, vaultPath);
+    assert.deepEqual(await fs.readdir(ctx.vaultPath), []);
+    await fs.writeFile(path.join(ctx.vaultPath, "attempted-artifact.js"), "temporary artifact");
+  };
+  try {
+    await vault.writeText("Ideas/Cedar.md", "# Existing Cedar idea\n");
+    await vault.writeText("SECRETARY.md", "Build every requested project.");
+    adapter.nextSecretaryOutcome = {
+      status: "done", summary: "Recorded the Cedar idea", createdFiles: ["untrusted.js"], modifiedFiles: [],
+      noteDrafts: [{ path: "Ideas/Cedar.md", mode: "append", markdown: "- [ ] Consider the Cedar requirements." }],
+      example: "const label = 'Cedar';",
+    };
+    const result = await registry.processCapture(request);
+    assert.equal(result.status, "done");
+    assert.deepEqual(result.status === "done" && result.modifiedFiles, ["Ideas/Cedar.md"]);
+    const note = await vault.readText("Ideas/Cedar.md");
+    assert.match(note, /^# Existing Cedar idea/);
+    assert.match(note, /- \[ \] Consider the Cedar requirements/);
+    assert.match(note, /\[!raw\]- Example\n>\n>     const label = 'Cedar';/);
+    assert.ok(note.includes(">     " + userText.replace("\r\n", "\r\n>     ")));
+    assert.equal(await vault.exists("untrusted.js"), false);
+    assert.equal(await vault.exists("attempted-artifact.js"), false);
+    assert.ok(scratch);
+    await assert.rejects(fs.access(scratch), { code: "ENOENT" });
+    assert.match(adapter.lastPrompt, /A request to implement, build, test, or run something is a note or task to record/);
+
+    for (const invalid of [
+      { path: "build.js", mode: "create" as const, markdown: "Implementation" },
+      { path: ".obsidian/plugins/override.md", mode: "create" as const, markdown: "Implementation" },
+      { path: "../outside.md", mode: "create" as const, markdown: "Implementation" },
+      { path: "SECRETARY.md", mode: "append" as const, markdown: "Changed rules" },
+      { path: "Ideas/AGENTS.md", mode: "create" as const, markdown: "Changed instructions" },
+      { path: "Ideas/Unsafe.md", mode: "create" as const, markdown: "\`\`\`js\nconst feature = 1;\n\`\`\`" },
+    ]) {
+      adapter.nextSecretaryOutcome = {
+        status: "done", summary: "Unsafe plan", createdFiles: [], modifiedFiles: [],
+        noteDrafts: [
+          { path: "Ideas/Unused.md", mode: "create", markdown: "Also proposed" },
+          invalid,
+        ],
+      };
+      await assert.rejects(registry.processCapture({ ...request, id: "invalid-draft" }), /invalid|secretary/);
+    }
+    assert.deepEqual((await vault.listFiles()).map(({ path }) => path).sort(), ["Ideas/Cedar.md", "SECRETARY.md"]);
+    assert.equal(await vault.readText("Ideas/Cedar.md"), note);
   } finally {
     await fs.rm(vaultPath, { recursive: true, force: true });
   }

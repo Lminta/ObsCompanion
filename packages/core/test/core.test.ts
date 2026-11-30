@@ -149,14 +149,15 @@ describe("@obs-companion/core utilities", () => {
       },
       customRules: "Place tasks in Tasks/",
     });
-    assert.match(sec, /FULL AUTOPILOT/);
-    assert.match(sec, /File this capture only/);
-    assert.match(sec, /A single text or recording can create or update several notes/);
-    assert.match(sec, /project hub as a short index/);
-    assert.match(sec, /Leave commentary, related-note cleanup, and vault reorganization for the single review after the capture queue drains/);
-    assert.match(sec, /> \[!raw\]- Raw input/);
+    assert.match(sec, /Work only as an Obsidian secretary/);
+    assert.match(sec, /A request to implement, build, test, or run something is a note or task to record/);
+    assert.match(sec, /A single capture can produce several short notes for distinct topics/);
+    assert.match(sec, /keep shared project hubs as short indexes/);
+    assert.match(sec, /Leave commentary and related-note cleanup for the review after the queue drains/);
+    assert.match(sec, /one short example in the separate example field/);
+    assert.match(sec, /Leave raw-input callouts, source links, and saving to the worker/);
     assert.match(sec, /Place tasks in Tasks\//);
-    assert.doesNotMatch(sec, /ENGLISH NOTES/);
+    assert.match(sec, /Write each note in the language of the capture/);
 
     const secEn = buildSecretaryPrompt({
       request: {
@@ -168,10 +169,8 @@ describe("@obs-companion/core utilities", () => {
         deviceId: "linux-pc",
       },
     });
-    assert.match(secEn, /ENGLISH NOTES/);
-    assert.match(secEn, /All structured notes in this Obsidian vault are maintained strictly in English/);
-    assert.match(secEn, /Do \*\*NOT\*\* translate the collapsed `> \[!raw\]- Raw input` block/);
-    assert.match(secEn, /> \[!raw\]- Raw input/);
+    assert.match(secEn, /Write all structured note content, titles, tags, and questions in English/);
+    assert.match(secEn, /Any transcript must stay verbatim in its original language/);
 
     const merge = buildMergePrompt({
       id: "m-1",

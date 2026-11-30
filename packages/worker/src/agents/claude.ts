@@ -3,6 +3,7 @@ import type { CaptureEffort } from "../config.ts";
 import {
   type AgentAdapter,
   type AgentRunContext,
+  type ExecResult,
   checkBinary,
   effortFlag,
   execProcess,
@@ -32,40 +33,26 @@ export class ClaudeAdapter implements AgentAdapter {
 
   async runSecretary(ctx: AgentRunContext): Promise<AgentOutcome> {
     const effortArgs = await this.captureEffortArgs(ctx.vaultPath);
-    const res = await execProcess(
+    return parseSecretaryOutcome(await this.run(ctx, effortArgs), this.displayName);
+  }
+
+  async runMerge(ctx: AgentRunContext): Promise<MergeOutcome> {
+    return parseMergeOutcome(await this.run(ctx, []), this.displayName);
+  }
+
+  private run(ctx: AgentRunContext, effortArgs: string[]): Promise<ExecResult> {
+    return execProcess(
       this.binary,
       [
-        "-p",
-        ctx.prompt,
-        "--output-format",
-        "json",
-        ...(ctx.readOnly ? ["--tools", ""] : ["--allowedTools", "Read,Glob,Grep,Edit,Write"]),
+        "-p", "--output-format", "json", "--safe-mode", "--setting-sources", "",
+        "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
         ...effortArgs,
       ],
       {
         cwd: ctx.vaultPath,
         timeoutMs: ctx.timeoutMs,
+        stdin: ctx.prompt,
       },
     );
-    return parseSecretaryOutcome(res, this.displayName);
-  }
-
-  async runMerge(ctx: AgentRunContext): Promise<MergeOutcome> {
-    const res = await execProcess(
-      this.binary,
-      [
-        "-p",
-        ctx.prompt,
-        "--output-format",
-        "json",
-        "--allowedTools",
-        "Read",
-      ],
-      {
-        cwd: ctx.vaultPath,
-        timeoutMs: ctx.timeoutMs,
-      },
-    );
-    return parseMergeOutcome(res, this.displayName);
   }
 }

@@ -7,12 +7,16 @@ import { joinVaultPath } from "../utils/path.ts";
  */
 export function formatRawCallout(
   rawText: string,
-  options?: { title?: string; timestamp?: string; source?: CaptureSource },
+  options?: { title?: string; timestamp?: string; source?: CaptureSource; literal?: boolean },
 ): string {
   const title = options?.title ?? "Raw input";
   const metaSuffix = options?.timestamp
     ? ` (${options.source ?? "text"}, ${options.timestamp})`
     : "";
+  if (options?.literal) {
+    const literal = rawText.split(/(\r\n|\n|\r)/).map((part, index) => index % 2 === 0 ? `>     ${part}` : part).join("");
+    return `> [!raw]- ${title}${metaSuffix}\n>\n${literal}`;
+  }
   const lines = rawText.replace(/\r\n/g, "\n").trim().split("\n");
   const quoted = lines.map((line) => (line.length > 0 ? `> ${line}` : ">")).join("\n");
   return `> [!raw]- ${title}${metaSuffix}\n${quoted}`;

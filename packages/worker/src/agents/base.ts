@@ -4,15 +4,16 @@ import type {
   AgentId,
   AgentOutcome,
   MergeOutcome,
+  SecretaryNoteDraft,
 } from "@obs-companion/core";
 
 export interface AgentRunContext {
   vaultPath: string;
   prompt: string;
   timeoutMs: number;
-  audioFilePath?: string;
+  mediaFilePath?: string;
   imageFilePath?: string;
-  readOnly?: boolean;
+  capture?: boolean;
 }
 
 export interface AgentAdapter {
@@ -61,6 +62,8 @@ export function execProcess(
     child.stderr.on("data", (chunk: string) => {
       stderr += chunk;
     });
+    // Some CLI versions reject options before reading stdin.
+    child.stdin.on("error", () => {});
 
     child.on("error", (err) => {
       clearTimeout(timer);
@@ -217,6 +220,9 @@ export function parseSecretaryOutcome(res: ExecResult, agentName: string): Agent
           ? parsed.modifiedFiles.map(String)
           : [],
         topicFiles: Array.isArray(parsed.topicFiles) ? parsed.topicFiles.filter((file): file is string => typeof file === "string") : undefined,
+        noteDrafts: Array.isArray(parsed.noteDrafts) ? parsed.noteDrafts as SecretaryNoteDraft[] : undefined,
+        transcript: typeof parsed.transcript === "string" ? parsed.transcript : undefined,
+        example: typeof parsed.example === "string" ? parsed.example : undefined,
         commentary: Array.isArray(parsed.commentary)
           ? parsed.commentary.filter((entry) => entry && Number.isInteger(entry.note) && typeof entry.text === "string")
           : undefined,

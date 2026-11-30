@@ -18,7 +18,7 @@
 Dump raw ideas, plans, tasks, or voice memos — and let a real AI agent organize your Obsidian vault on **autopilot**:
 
 - **Raw + Structured, Always Together**: Preserves your exact original input (or verbatim voice transcript) in a collapsed Obsidian callout (`> [!raw]- Raw input`) while writing a clean, structured note above it.
-- **Vault-Aware Organization**: Because it delegates to real filesystem-capable agents (`agy`, `claude`, `codex`) instead of stateless LLM API calls, the agent inspects your folders, reuses existing tags, links related notes via `[[wikilinks]]`, and appends to existing notes when appropriate.
+- **Vault-aware filing**. The worker shares matching Markdown paths and excerpts with the selected agent. The agent drafts notes and links and the worker saves the validated result.
 - **Autopilot First**: Runs unattended by default and only prompts for clarification (`needs_clarification`) in extreme edge cases where intent or a merge conflict is genuinely ambiguous.
 - **Capture and queue**. Use one window to submit text, record a voice memo, or attach a file and follow it through processing. The queue shows upload, wait, and agent times when available.
 - **Original sources**. Generated notes can share a link to one original recording or upload. **Manage source attachments** shows storage use and previews which links a cleanup would affect before moving files to vault trash.
@@ -44,6 +44,7 @@ flowchart LR
         HTTP["Local HTTP API\n(Bearer Auth)"]
         POLL["Drive Inbox &\nConflict Poller"]
         AGENTS["Agent Adapters\n(Antigravity · Claude · Codex)"]
+        VAULT[("Local Vault")]
     end
 
     GD[("Google Drive\nVault + .obs-companion/inbox\n+ .obs-companion/conflicts")]
@@ -53,7 +54,8 @@ flowchart LR
     SYNC <-->|"3-way sync"| GD
     POLL <-->|"Sync + drain queues"| GD
     POLL --> AGENTS
-    AGENTS -->|"Read / Edit Vault"| GD
+    AGENTS -->|"Markdown drafts"| POLL
+    POLL -->|"Save validated notes"| VAULT
 ```
 
 ### Supported Agents
@@ -155,5 +157,5 @@ Run the command **ObsCompanion: Open / Create SECRETARY.md Rules** inside Obsidi
 
 - **Backups First**: Before any AI merge overwrites a conflicted note, both `local` and `remote` versions are saved locally under `.obs-companion/backups/`.
 - **Soft Deletes**: Deletions propagated to Google Drive move files to Drive Trash rather than permanently purging them.
-- **Tool Scoping**: Claude and Codex adapters are restricted to vault file tools (no arbitrary shell execution during secretary runs).
+- **Secretary scope**. Captures record ideas and tasks. A short requested example can appear in a note. The worker gives the agent relevant note excerpts and runs it in a separate directory with restricted tools. The worker validates and saves Markdown drafts and preserves raw input as literal text.
 - **Local Auth**: All mutating local bridge endpoints (`/capture`, `/merge`, `/sync`) require a randomly generated `Bearer` token.
