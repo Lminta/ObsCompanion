@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { ANDROID_DELETIONS_PATH, sha256Text } from "@obs-companion/core";
 import {
   configureProotAutostart,
   discoverObsidianVaults,
@@ -167,7 +168,7 @@ describe("@obs-companion/worker Linux auto-setup", () => {
     assert.equal(bashrcDisabled.trim(), "export FOO=bar");
   });
 
-  it("preserves a blocking Android file and installs the plugin once it has been moved", async () => {
+  it("installs the Android plugin and bridges note deletions without reviving unchanged copies", async () => {
     const androidRoot = path.join(tmpDir, "android-storage");
     const androidVault = path.join(androidRoot, "lminta's mind");
     await fs.mkdir(path.join(androidVault, ".obsidian/plugins"), { recursive: true });
@@ -181,6 +182,10 @@ describe("@obs-companion/worker Linux auto-setup", () => {
       `#!/usr/bin/env bash
 set -euo pipefail
 CMD="$1"; shift
+if [ "$CMD" = "get" ]; then
+  cp -r "${androidRoot}/$1" "$2/"
+  exit 0
+fi
 if [ "$CMD" = "ls" ]; then
   TARGET="${androidRoot}/$1"
   if [ ! -e "$TARGET" ]; then
@@ -248,5 +253,25 @@ exit 1
       "utf8",
     );
     assert.match(pushedCommunity, /obs-companion/);
+
+    const deletedOnAndroid = "Deleted on Android.md";
+    const deletedOnLinux = "Deleted on Linux.md";
+    const editedOnLinux = "Edited on Linux.md";
+    for (const note of [deletedOnAndroid, deletedOnLinux, editedOnLinux]) {
+      await fs.writeFile(path.join(fakeVault, note), "shared version");
+    }
+    assert.deepEqual((await bridge.pushToAndroid()).errors, []);
+    await fs.rm(path.join(androidVault, deletedOnAndroid));
+    await fs.rm(path.join(fakeVault, deletedOnLinux));
+    await fs.rm(path.join(androidVault, editedOnLinux));
+    await fs.writeFile(path.join(fakeVault, editedOnLinux), "newer version");
+
+    assert.deepEqual((await bridge.pullFromAndroid()).errors, []);
+    await assert.rejects(fs.stat(path.join(fakeVault, deletedOnAndroid)), { code: "ENOENT" });
+    await assert.rejects(fs.stat(path.join(fakeVault, deletedOnLinux)), { code: "ENOENT" });
+    assert.deepEqual((await bridge.pushToAndroid()).errors, []);
+    assert.equal(await fs.readFile(path.join(androidVault, editedOnLinux), "utf8"), "newer version");
+    const deletions = JSON.parse(await fs.readFile(path.join(androidVault, ANDROID_DELETIONS_PATH), "utf8"));
+    assert.deepEqual(deletions, [[deletedOnLinux, sha256Text("shared version")]]);
   });
 });

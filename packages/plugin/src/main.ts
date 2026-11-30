@@ -1,6 +1,7 @@
-import { MarkdownView, Notice, Plugin, TFile } from "obsidian";
+import { MarkdownView, Notice, Platform, Plugin, TFile } from "obsidian";
 import type { CaptureActivity, CaptureRequest, MergeRequest, SyncReport } from "@obs-companion/core";
 import {
+  ANDROID_DELETIONS_PATH,
   GoogleDriveProvider,
   InboxQueue,
   SECRETARY_RULES_FILE,
@@ -12,6 +13,10 @@ import {
   describeCapture,
   exchangeGoogleAuthCode,
   generateId,
+  isMarkdownPath,
+  normalizeVaultPath,
+  sha256Bytes,
+  shouldIgnoreFromSync,
   sourceFileError,
   sourceFileKind,
 } from "@obs-companion/core";
@@ -62,6 +67,7 @@ export default class ObsCompanionPlugin extends Plugin {
   private statusBarEl: HTMLElement | null = null;
   private syncTimerId: number | null = null;
   private syncInFlight = false;
+  private applyingAndroidDeletions = false;
   private pkceSession: PendingPkceSession | null = null;
   private readonly submittedCaptures = new Map<string, CaptureActivity>();
   private captureModal?: CaptureModal;
@@ -176,6 +182,10 @@ export default class ObsCompanionPlugin extends Plugin {
     this.updateStatusBar("Ready");
 
     this.restartSyncScheduler();
+    if (Platform.isAndroidApp) {
+      this.registerInterval(window.setInterval(() => void this.applyAndroidDeletions(), 5000));
+      void this.applyAndroidDeletions();
+    }
 
     if (this.settings.syncEnabled && this.settings.syncOnStartup) {
       window.setTimeout(() => {
@@ -219,6 +229,39 @@ export default class ObsCompanionPlugin extends Plugin {
     if (this.syncTimerId !== null) {
       window.clearInterval(this.syncTimerId);
       this.syncTimerId = null;
+    }
+  }
+
+  private async applyAndroidDeletions(): Promise<void> {
+    if (this.applyingAndroidDeletions) return;
+    this.applyingAndroidDeletions = true;
+    try {
+      if (!(await this.vaultFs.exists(ANDROID_DELETIONS_PATH))) return;
+      const manifest = await this.vaultFs.readText(ANDROID_DELETIONS_PATH);
+      const entries: unknown = JSON.parse(manifest);
+      if (!Array.isArray(entries)) return;
+      const ignores = this.settings.extraIgnorePatterns.split("\n");
+      let completed = true;
+      for (const entry of entries) {
+        if (!Array.isArray(entry)) continue;
+        const [path, hash] = entry;
+        if (typeof path !== "string" || typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) continue;
+        try {
+          if (normalizeVaultPath(path) !== path || !isMarkdownPath(path) ||
+              shouldIgnoreFromSync(path, ignores) || !(await this.vaultFs.exists(path))) continue;
+          if (sha256Bytes(await this.vaultFs.readBinary(path)) === hash) await this.vaultFs.deleteFile(path);
+        } catch (err) {
+          completed = false;
+          console.warn("[obs-companion] Could not apply Android note deletion:", err);
+        }
+      }
+      if (completed && (await this.vaultFs.readText(ANDROID_DELETIONS_PATH)) === manifest) {
+        await this.vaultFs.deleteFile(ANDROID_DELETIONS_PATH);
+      }
+    } catch (err) {
+      console.warn("[obs-companion] Could not read Android note deletions:", err);
+    } finally {
+      this.applyingAndroidDeletions = false;
     }
   }
 

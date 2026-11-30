@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { MergeOutcome, MergeRequest } from "@obs-companion/core";
 import {
+  ANDROID_DELETIONS_PATH,
   BACKUPS_DIR,
   OMALAUNCHER_STATE_PATH,
   dirnameVaultPath,
@@ -142,12 +143,7 @@ export async function listOmalauncherFolders(binary = "omalauncher"): Promise<st
 
 async function listFilesRecursive(rootDir: string, prefix = ""): Promise<string[]> {
   const out: string[] = [];
-  let entries;
-  try {
-    entries = await fs.readdir(rootDir, { withFileTypes: true });
-  } catch {
-    return out;
-  }
+  const entries = await fs.readdir(rootDir, { withFileTypes: true });
   for (const entry of entries) {
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     const abs = path.join(rootDir, entry.name);
@@ -244,8 +240,30 @@ export class OmalauncherFolderBridge {
         .catch(() => tmpDir);
 
       const state = await this.loadState();
-      const androidFiles = await listFilesRecursive(stagingRoot);
+      const androidFiles = new Set(await listFilesRecursive(stagingRoot));
       const decoder = new TextDecoder();
+      const listings = new Map<string, Promise<Array<{ name: string; dir: boolean }>>>();
+
+      for (const [relPath, prevHash] of Object.entries(state.files)) {
+        if (androidFiles.has(relPath) || !isMarkdownPath(relPath) ||
+            shouldIgnoreFromSync(relPath, this.extraIgnorePatterns)) continue;
+        try {
+          if (!(await this.confirmAndroidDeletion(relPath, listings))) continue;
+        } catch (err) {
+          report.errors.push(err instanceof Error ? err.message : String(err));
+          continue;
+        }
+        if (await this.vaultFs.exists(relPath)) {
+          const local = await this.vaultFs.readBinary(relPath);
+          if (sha256Bytes(local) !== prevHash) {
+            // Preserve a concurrent edit and let the next push recreate the Android copy.
+            delete state.files[relPath];
+            continue;
+          }
+          await this.vaultFs.deleteFile(relPath);
+        }
+        delete state.files[relPath];
+      }
 
       for (const relPath of androidFiles) {
         if (shouldIgnoreFromSync(relPath, this.extraIgnorePatterns)) continue;
@@ -257,6 +275,7 @@ export class OmalauncherFolderBridge {
         const existsLocally = await this.vaultFs.exists(relPath);
 
         if (!existsLocally) {
+          if (isMarkdownPath(relPath) && prevHash === androidHash) continue;
           await this.vaultFs.writeBinary(relPath, androidBytes);
           state.files[relPath] = androidHash;
           report.pulledFromAndroid.push(relPath);
@@ -326,6 +345,26 @@ export class OmalauncherFolderBridge {
     throw new Error(`Invalid omalauncher directory listing for ${target}`);
   }
 
+  private async confirmAndroidDeletion(
+    relPath: string,
+    listings: Map<string, Promise<Array<{ name: string; dir: boolean }>>>,
+  ): Promise<boolean> {
+    let dir = this.androidFolder;
+    const segments = relPath.split("/");
+    for (const [index, name] of segments.entries()) {
+      let listing = listings.get(dir);
+      if (!listing) {
+        listing = this.listAndroidEntries(dir);
+        listings.set(dir, listing);
+      }
+      const entry = (await listing).find((candidate) => candidate.name === name);
+      if (!entry) return true;
+      if (!entry.dir || index === segments.length - 1) return false;
+      dir = `${dir}/${name}`;
+    }
+    return false;
+  }
+
   private async putFiles(absFiles: string[], relDir: string): Promise<void> {
     let target = this.androidFolder;
     const segments = relDir ? relDir.split("/") : [];
@@ -380,6 +419,22 @@ export class OmalauncherFolderBridge {
 
     const state = await this.loadState();
     const localStats = await this.vaultFs.listFiles();
+    const localPaths = new Set(localStats.map(({ path }) => normalizeVaultPath(path)));
+    const deletions = Object.entries(state.files).filter(([relPath]) =>
+      isMarkdownPath(relPath) && !localPaths.has(relPath) &&
+      !shouldIgnoreFromSync(relPath, this.extraIgnorePatterns),
+    );
+    const manifest = JSON.stringify(deletions);
+    const previous = await this.vaultFs.readText(ANDROID_DELETIONS_PATH).catch(() => undefined);
+    if (previous !== manifest && (deletions.length || previous !== undefined)) {
+      try {
+        await this.vaultFs.writeText(ANDROID_DELETIONS_PATH, manifest);
+        await this.putFiles([this.vaultFs.resolvePath(ANDROID_DELETIONS_PATH)], dirnameVaultPath(ANDROID_DELETIONS_PATH));
+      } catch (err) {
+        await this.vaultFs.deleteFile(ANDROID_DELETIONS_PATH);
+        report.errors.push(err instanceof Error ? err.message : String(err));
+      }
+    }
 
     for (const stat of localStats) {
       const relPath = normalizeVaultPath(stat.path);

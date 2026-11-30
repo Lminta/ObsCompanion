@@ -216,4 +216,5 @@ export const CAPTURE_SOURCES_DIR = "ObsCompanion Sources";
 export const NEEDS_REVIEW_DIR = "_needs_review";
 export const SYNC_STATE_PATH = `${OBS_COMPANION_DIR}/sync-state.json`;
 export const OMALAUNCHER_STATE_PATH = `${OBS_COMPANION_DIR}/omalauncher-state.json`;
+export const ANDROID_DELETIONS_PATH = `${OBS_COMPANION_DIR}/android-deletions.json`;
 export const SECRETARY_RULES_FILE = "SECRETARY.md";
