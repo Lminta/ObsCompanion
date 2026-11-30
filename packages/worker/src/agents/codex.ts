@@ -1,4 +1,5 @@
 import type { AgentCapabilities, AgentOutcome, MergeOutcome } from "@obs-companion/core";
+import type { CaptureEffort } from "../config.ts";
 import {
   type AgentAdapter,
   type AgentRunContext,
@@ -17,9 +18,11 @@ export class CodexAdapter implements AgentAdapter {
   };
 
   private readonly binary: string;
+  private readonly captureEffort: CaptureEffort;
 
-  constructor(binary = "codex") {
+  constructor(binary = "codex", captureEffort: CaptureEffort = "low") {
     this.binary = binary;
+    this.captureEffort = captureEffort;
   }
 
   async isAvailable(): Promise<{ available: boolean; reason?: string }> {
@@ -27,9 +30,23 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   async runSecretary(ctx: AgentRunContext): Promise<AgentOutcome> {
+    const effortArgs = this.captureEffort === "default"
+      ? []
+      : ["-c", `model_reasoning_effort=${JSON.stringify(this.captureEffort)}`];
     const res = await execProcess(
       this.binary,
-      ["exec", "--full-auto", "--skip-git-repo-check", "-C", ctx.vaultPath, "-"],
+      [
+        "exec",
+        "--sandbox",
+        "workspace-write",
+        "-c",
+        'approval_policy="never"',
+        ...effortArgs,
+        "--skip-git-repo-check",
+        "-C",
+        ctx.vaultPath,
+        "-",
+      ],
       {
         cwd: ctx.vaultPath,
         timeoutMs: ctx.timeoutMs,

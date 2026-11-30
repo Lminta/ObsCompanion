@@ -25,7 +25,7 @@ export class NodeVaultFS implements VaultFS {
     return full;
   }
 
-  async listFiles(): Promise<VaultFileStat[]> {
+  async listFiles(vaultDir = ""): Promise<VaultFileStat[]> {
     const out: VaultFileStat[] = [];
     const walk = async (dir: string, prefix: string): Promise<void> => {
       let entries;
@@ -43,13 +43,18 @@ export class NodeVaultFS implements VaultFS {
           if (entry.name === ".git" || entry.name === "node_modules") continue;
           await walk(abs, rel);
         } else if (entry.isFile()) {
-          const st = await fs.stat(abs);
-          out.push({ path: rel, size: st.size, mtime: st.mtimeMs });
+          try {
+            const st = await fs.stat(abs);
+            out.push({ path: rel, size: st.size, mtime: st.mtimeMs });
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+          }
         }
       }
     };
 
-    await walk(this.vaultRoot, "");
+    const prefix = normalizeVaultPath(vaultDir);
+    await walk(this.resolvePath(prefix), prefix);
     return out;
   }
 

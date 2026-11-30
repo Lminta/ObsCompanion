@@ -212,6 +212,7 @@ export class RcloneStorageProvider implements StorageProvider {
       "lsjson",
       this.remoteSpec(),
       "--recursive",
+      "--fast-list",
       "--files-only",
       "--hash",
       "--no-mimetype",

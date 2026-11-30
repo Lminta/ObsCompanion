@@ -1,9 +1,17 @@
-import type { StorageProvider, SyncReport } from "@obs-companion/core";
+import type {
+  AgentOutcome,
+  CaptureActivity,
+  CaptureRequest,
+  StorageProvider,
+  SyncReport,
+  WorkerQueueResponse,
+} from "@obs-companion/core";
 import {
   GoogleDriveProvider,
   InboxQueue,
   SyncEngine,
   basenameVaultPath,
+  describeCapture,
   dirnameVaultPath,
   formatNeedsReviewNote,
   generateId,
@@ -38,6 +46,8 @@ export class WorkerRuntime {
   private readonly log: (msg: string) => void;
   private lockPromise: Promise<void> = Promise.resolve();
   private timer?: NodeJS.Timeout;
+  private syncing = false;
+  private readonly captureActivity = new Map<string, CaptureActivity>();
 
   constructor(params: {
     config: WorkerConfig;
@@ -102,6 +112,90 @@ export class WorkerRuntime {
     return prev.then(fn).finally(() => release());
   }
 
+  async getQueue(): Promise<WorkerQueueResponse> {
+    const captures = new Map(
+      (await this.inbox.listPendingCaptures()).map(({ item }) => [
+        item.id,
+        describeCapture(item, item.preferredAgent ?? this.config.activeAgent),
+      ]),
+    );
+    for (const [id, activity] of this.captureActivity) captures.set(id, activity);
+    return { captures: [...captures.values()], syncing: this.syncing };
+  }
+
+  runDirectCapture(request: CaptureRequest): Promise<AgentOutcome> {
+    this.rememberCapture(describeCapture(request, request.agent ?? this.config.activeAgent));
+    return this.withLock(async () => {
+      const outcome = await this.processCapture(request);
+      if (outcome.status === "done") {
+        await this.omalauncherBridge?.pushToAndroid().catch(() => {});
+        await this.syncVault().catch((err) => this.log(`Post-capture sync error: ${err}`));
+      }
+      return outcome;
+    });
+  }
+
+  private rememberCapture(activity: CaptureActivity): void {
+    this.captureActivity.delete(activity.id);
+    this.captureActivity.set(activity.id, activity);
+    let finished = [...this.captureActivity.values()].filter(
+      ({ state }) => state !== "queued" && state !== "processing",
+    ).length;
+    for (const [id, capture] of this.captureActivity) {
+      if (finished <= 40) break;
+      if (capture.state === "queued" || capture.state === "processing") continue;
+      this.captureActivity.delete(id);
+      finished--;
+    }
+  }
+
+  private async processCapture(request: CaptureRequest): Promise<AgentOutcome> {
+    const capture = {
+      ...describeCapture(request, request.agent ?? this.config.activeAgent),
+      startedAt: new Date().toISOString(),
+    };
+    this.rememberCapture({ ...capture, state: "processing" });
+    let outcome: AgentOutcome;
+    try {
+      outcome = await this.registry.processCapture(request);
+    } catch (err) {
+      outcome = { status: "error", message: err instanceof Error ? err.message : String(err) };
+    }
+    switch (outcome.status) {
+      case "done":
+        this.rememberCapture({ ...capture, state: "done", detail: outcome.summary });
+        break;
+      case "needs_clarification":
+        this.rememberCapture({ ...capture, state: outcome.status, detail: outcome.question });
+        break;
+      case "error":
+        this.rememberCapture({
+          ...capture, state: outcome.timedOut ? "timed_out" : "error", detail: outcome.message,
+        });
+        break;
+    }
+    return outcome;
+  }
+
+  private async syncVault(): Promise<SyncReport | undefined> {
+    if (!this.syncEngine) return;
+    this.syncing = true;
+    const started = Date.now();
+    try {
+      const report = await this.syncEngine.sync();
+      const elapsed = (Date.now() - started) / 1000;
+      if (report.uploaded.length || report.downloaded.length || report.errors.length || elapsed >= 30) {
+        this.log(
+          `Drive sync finished in ${elapsed.toFixed(1)}s (${report.downloaded.length} downloaded, ` +
+          `${report.uploaded.length} uploaded, ${report.errors.length} errors)`,
+        );
+      }
+      return report;
+    } finally {
+      this.syncing = false;
+    }
+  }
+
   async runPollCycle(): Promise<PollCycleResult> {
     return this.withLock(async () => {
       const result: PollCycleResult = {
@@ -152,7 +246,7 @@ export class WorkerRuntime {
       // 1. Pull latest changes from Google Drive
       if (this.syncEngine) {
         try {
-          result.syncReport = await this.syncEngine.sync();
+          result.syncReport = await this.syncVault();
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           result.errors.push(`Sync error: ${msg}`);
@@ -211,7 +305,7 @@ export class WorkerRuntime {
       for (const { path: jsonPath, item } of pendingInbox) {
         try {
           this.log(`Processing inbox capture ${item.id} (${item.source} from ${item.deviceId})`);
-          const outcome = await this.registry.processCapture({
+          const outcome = await this.processCapture({
             id: item.id,
             createdAt: item.createdAt,
             source: item.source,
@@ -261,7 +355,7 @@ export class WorkerRuntime {
       // 4. Push processed results back to Google Drive immediately
       if (mutatedVault && this.syncEngine) {
         try {
-          result.syncReport = await this.syncEngine.sync();
+          result.syncReport = await this.syncVault();
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           result.errors.push(`Post-process sync error: ${msg}`);
@@ -288,20 +382,24 @@ export class WorkerRuntime {
     if (this.timer) return;
     const intervalMs = Math.max(10, this.config.pollIntervalSeconds) * 1000;
     this.log(`Starting background poller every ${this.config.pollIntervalSeconds}s`);
-    // Kick off first pass shortly after startup
-    setTimeout(() => {
-      void this.runPollCycle();
-    }, 1500).unref();
-
-    this.timer = setInterval(() => {
-      void this.runPollCycle();
-    }, intervalMs);
-    this.timer.unref();
+    const schedule = (delay: number) => {
+      const timer = setTimeout(async () => {
+        const started = Date.now();
+        try {
+          await this.runPollCycle();
+        } catch (err) {
+          this.log(`Background poll failed: ${err}`);
+        }
+        if (this.timer === timer) schedule(Math.max(0, intervalMs - (Date.now() - started)));
+      }, delay).unref();
+      this.timer = timer;
+    };
+    schedule(1500);
   }
 
   stopPolling(): void {
     if (this.timer) {
-      clearInterval(this.timer);
+      clearTimeout(this.timer);
       this.timer = undefined;
     }
   }

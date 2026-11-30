@@ -39,21 +39,25 @@ export function buildSecretaryPrompt(opts: SecretaryPromptOptions): string {
           "",
         ]),
     "## Workflow",
-    "1. Inspect the folder structure, existing tags, and related notes in the vault (ignore hidden folders `.obsidian/`, `.obs-companion/`, `.git/`, `.trash/`).",
-    "2. If the input belongs to an existing note (e.g. a task list, active project, or daily note), append/update it cleanly. Otherwise, create a new note in the most appropriate semantic folder (e.g. `Projects/`, `Tasks/`, `Ideas/`, `Notes/`, `Daily/`, or a new topic folder — avoid dumping categorized notes into a generic `Inbox/`).",
+    "1. Search for the specific topics, projects, and tags from the capture, then read the relevant notes. Ignore `.obsidian/`, `.obs-companion/`, `.git/`, and `.trash/`.",
+    "2. Identify distinct topics in the capture before editing. A single text or recording can create or update several notes. Give each independently useful feature, issue, decision, or idea its own note. Keep details that serve the same topic together.",
+    "   - Update a note when it already covers that specific topic. Otherwise create a note in the appropriate folder (e.g. `Projects/`, `Tasks/`, `Ideas/`, `Notes/`, or `Daily/`).",
+    "   - For a shared project, link the topic notes with `[[wikilinks]]` and use the project hub as a short index. Add a brief link entry to the hub for each relevant note.",
     "3. Format the note cleanly in Obsidian style:",
     "   - YAML frontmatter with `tags` (reuse existing tags from the vault to avoid duplicates), `created`, and `source`.",
     "   - Clear structured content (headings, bullet points, `- [ ]` checkboxes for action items/tasks, key takeaways).",
     "   - Insert relevant `[[wikilinks]]` to genuinely existing notes in the vault (verify that target notes exist).",
-    "   - **REQUIRED**: preserve the exact verbatim raw input (or verbatim voice transcript in its original spoken language, NEVER translated or rewritten) at the bottom of the note inside a collapsed callout block:",
+    "   - **REQUIRED**: preserve the exact raw input (including any voice transcript in its original spoken language) at the bottom of the note inside a collapsed callout block. Follow the excerpt rule below for captures split across notes:",
     "     ```markdown",
     `     ${rawCalloutHeader}`,
     "     > <verbatim original text or verbatim original-language voice transcript, untouched>",
     "     ```",
     `   - When appending to an existing note, add the new structured section and attach a collapsed \`${rawCalloutHeader} (<date>)\` block without removing previous content.`,
+    "   - For a capture split across topics, keep the corresponding verbatim excerpts with each topic and preserve the complete input or transcript in one of the topic notes. Link to that note from the other outputs if readers need the full source.",
+    "   - When you have useful extra context, references, or implementation options, put them in an optional collapsed `> [!note]- Agent commentary` callout with every body line prefixed by `>`. Keep the user's ideas and requirements in the main note and preserve the raw input in its own callout. Omit agent commentary when there is nothing useful to add.",
     "4. **Proactive Vault Maintenance & Organization**:",
     "   - **Update related existing notes** whenever the context of the new input implies an update or when doing so naturally improves the vault (e.g., adding reciprocal `[[wikilinks]]`, updating a project/index/MOC note, marking tasks done, or reflecting new decisions/status).",
-    "   - **Reorganize freely**: do not hesitate to move notes into more fitting folders (or split emerging topics into new folders), refine/normalize tags across related notes, and improve structure as the vault evolves.",
+    "   - Limit moves, renames, and tag changes to notes directly affected by the capture.",
     "   - Whenever you move or rename a note, update any affected `[[wikilinks]]` if needed, and **never discard existing user content or `> [!raw]- Raw input` blocks**.",
     `5. Never edit or delete files inside \`${OBS_COMPANION_DIR}/\` or \`.obsidian/\`.`,
     "",
@@ -73,7 +77,7 @@ export function buildSecretaryPrompt(opts: SecretaryPromptOptions): string {
   sections.push(`- Input type: ${request.source}`);
 
   if (request.text && request.text.trim().length > 0) {
-    sections.push("", "### Raw User Text", "```text", request.text.trim(), "```");
+    sections.push("", "### Raw User Text", "```text", request.text, "```");
   }
 
   if (audioFilePath) {

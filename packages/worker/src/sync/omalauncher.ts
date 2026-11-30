@@ -5,7 +5,7 @@ import path from "node:path";
 import type { MergeOutcome, MergeRequest } from "@obs-companion/core";
 import {
   BACKUPS_DIR,
-  OBS_COMPANION_DIR,
+  OMALAUNCHER_STATE_PATH,
   dirnameVaultPath,
   isMarkdownPath,
   joinVaultPath,
@@ -40,7 +40,7 @@ export interface OmalauncherSyncReport {
   errors: string[];
 }
 
-export const OMALAUNCHER_STATE_PATH = `${OBS_COMPANION_DIR}/omalauncher-state.json`;
+export { OMALAUNCHER_STATE_PATH };
 
 function runCmd(
   binary: string,
@@ -248,7 +248,6 @@ export class OmalauncherFolderBridge {
       const decoder = new TextDecoder();
 
       for (const relPath of androidFiles) {
-        if (relPath === OMALAUNCHER_STATE_PATH) continue;
         if (shouldIgnoreFromSync(relPath, this.extraIgnorePatterns)) continue;
 
         const androidAbs = path.join(stagingRoot, relPath);
@@ -384,7 +383,6 @@ export class OmalauncherFolderBridge {
 
     for (const stat of localStats) {
       const relPath = normalizeVaultPath(stat.path);
-      if (relPath === OMALAUNCHER_STATE_PATH) continue;
       if (shouldIgnoreFromSync(relPath, this.extraIgnorePatterns)) continue;
 
       const bytes = await this.vaultFs.readBinary(relPath);

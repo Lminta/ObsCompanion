@@ -1,6 +1,7 @@
 import type { VaultFS } from "../sync/interfaces.ts";
 import type {
   AgentId,
+  CaptureActivity,
   DeferredConflictPackage,
   InboxItem,
 } from "../types.ts";
@@ -16,6 +17,17 @@ function mimeToExt(mimeType: string): string {
   if (lower.includes("mpeg") || lower.includes("mp3")) return "mp3";
   if (lower.includes("wav")) return "wav";
   return "bin";
+}
+
+export function describeCapture(item: Pick<InboxItem, "id" | "createdAt" | "text" | "source">, agent?: AgentId): CaptureActivity {
+  return {
+    id: item.id,
+    createdAt: item.createdAt,
+    title: item.text?.trim().replace(/\s+/g, " ").slice(0, 96) ||
+      (item.source === "voice" ? "Voice capture" : "Text capture"),
+    agent,
+    state: "queued",
+  };
 }
 
 export class InboxQueue {
@@ -72,7 +84,7 @@ export class InboxQueue {
 
   /** List all pending inbox capture items sorted oldest-first. */
   async listPendingCaptures(): Promise<Array<{ path: string; item: InboxItem }>> {
-    const files = await this.fs.listFiles();
+    const files = await this.fs.listFiles(INBOX_DIR);
     const prefix = `${INBOX_DIR}/`;
     const items: Array<{ path: string; item: InboxItem }> = [];
 
@@ -113,7 +125,7 @@ export class InboxQueue {
   }
 
   async listPendingConflicts(): Promise<Array<{ path: string; pkg: DeferredConflictPackage }>> {
-    const files = await this.fs.listFiles();
+    const files = await this.fs.listFiles(CONFLICTS_DIR);
     const prefix = `${CONFLICTS_DIR}/`;
     const items: Array<{ path: string; pkg: DeferredConflictPackage }> = [];
 

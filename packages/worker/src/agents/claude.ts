@@ -1,8 +1,10 @@
 import type { AgentCapabilities, AgentOutcome, MergeOutcome } from "@obs-companion/core";
+import type { CaptureEffort } from "../config.ts";
 import {
   type AgentAdapter,
   type AgentRunContext,
   checkBinary,
+  effortFlag,
   execProcess,
   parseMergeOutcome,
   parseSecretaryOutcome,
@@ -17,9 +19,11 @@ export class ClaudeAdapter implements AgentAdapter {
   };
 
   private readonly binary: string;
+  private readonly captureEffortArgs;
 
-  constructor(binary = "claude") {
+  constructor(binary = "claude", captureEffort: CaptureEffort = "low") {
     this.binary = binary;
+    this.captureEffortArgs = effortFlag(binary, captureEffort);
   }
 
   async isAvailable(): Promise<{ available: boolean; reason?: string }> {
@@ -27,6 +31,7 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 
   async runSecretary(ctx: AgentRunContext): Promise<AgentOutcome> {
+    const effortArgs = await this.captureEffortArgs(ctx.vaultPath);
     const res = await execProcess(
       this.binary,
       [
@@ -36,6 +41,7 @@ export class ClaudeAdapter implements AgentAdapter {
         "json",
         "--allowedTools",
         "Read,Glob,Grep,Edit,Write",
+        ...effortArgs,
       ],
       {
         cwd: ctx.vaultPath,

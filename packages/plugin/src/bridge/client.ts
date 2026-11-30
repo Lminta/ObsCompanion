@@ -6,6 +6,7 @@ import type {
   MergeOutcome,
   MergeRequest,
   WorkerHealthResponse,
+  WorkerQueueResponse,
 } from "@obs-companion/core";
 
 const DEFAULT_AUDIO_CAPABILITY: Record<AgentId, boolean> = {
@@ -105,6 +106,20 @@ export class BridgeClient {
       };
     }
     return res.json<AgentOutcome>();
+  }
+
+  async getQueue(): Promise<WorkerQueueResponse | null> {
+    const base = this.baseUrl();
+    if (!base) return null;
+    const res = await this.http.request({
+      url: `${base}/queue`,
+      method: "GET",
+      headers: this.authHeaders(),
+      timeoutMs: 2500,
+    });
+    if (res.status === 404) return null;
+    if (res.status !== 200) throw new Error(`Worker returned HTTP ${res.status}`);
+    return res.json<WorkerQueueResponse>();
   }
 
   async sendMerge(request: MergeRequest): Promise<MergeOutcome> {

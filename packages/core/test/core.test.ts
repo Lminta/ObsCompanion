@@ -122,6 +122,9 @@ describe("@obs-companion/core utilities", () => {
     assert.equal(shouldIgnoreFromSync(`${BACKUPS_DIR}/2026/note.md.local`), true);
     assert.equal(shouldIgnoreFromSync(".obsidian/workspace.json"), true);
     assert.equal(shouldIgnoreFromSync(".obs-companion/sync-state.json"), true);
+    assert.equal(shouldIgnoreFromSync(".obs-companion/omalauncher-state.json"), true);
+    assert.equal(shouldIgnoreFromSync(".obs-companion/omalauncher-state (conflict desktop 2026-11-30T11-27-46).json"), true);
+    assert.equal(shouldIgnoreFromSync("Notes/omalauncher-state.json"), false);
   });
 
   it("formats collapsed raw callout correctly", () => {
@@ -148,6 +151,9 @@ describe("@obs-companion/core utilities", () => {
     });
     assert.match(sec, /FULL AUTOPILOT/);
     assert.match(sec, /Proactive Vault Maintenance/);
+    assert.match(sec, /A single text or recording can create or update several notes/);
+    assert.match(sec, /project hub as a short index/);
+    assert.match(sec, /> \[!note\]- Agent commentary/);
     assert.match(sec, /> \[!raw\]- Raw input/);
     assert.match(sec, /Place tasks in Tasks\//);
     assert.doesNotMatch(sec, /ENGLISH NOTES/);

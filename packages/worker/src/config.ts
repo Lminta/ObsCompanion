@@ -12,6 +12,8 @@ export interface WorkerAgentBinaries {
   codex?: string;
 }
 
+export type CaptureEffort = "default" | "low" | "medium" | "high";
+
 export interface WorkerConfig {
   vaultPath: string;
   deviceId: string;
@@ -21,6 +23,9 @@ export interface WorkerConfig {
   activeAgent: AgentId;
   translateToEnglish: boolean;
   agentTimeoutMs: number;
+  antigravityCaptureEffort: CaptureEffort | "xhigh" | "max";
+  claudeCaptureEffort: CaptureEffort;
+  codexCaptureEffort: CaptureEffort;
   binaries: WorkerAgentBinaries;
   pollIntervalSeconds: number;
   extraIgnorePatterns: string[];
@@ -47,6 +52,9 @@ export function createDefaultConfig(overrides: Partial<WorkerConfig> & { vaultPa
     activeAgent: overrides.activeAgent ?? "antigravity",
     translateToEnglish: overrides.translateToEnglish ?? false,
     agentTimeoutMs: overrides.agentTimeoutMs ?? 300_000,
+    antigravityCaptureEffort: overrides.antigravityCaptureEffort ?? "low",
+    claudeCaptureEffort: overrides.claudeCaptureEffort ?? "low",
+    codexCaptureEffort: overrides.codexCaptureEffort ?? "low",
     binaries: overrides.binaries ?? {},
     pollIntervalSeconds: overrides.pollIntervalSeconds ?? 45,
     extraIgnorePatterns: overrides.extraIgnorePatterns ?? [],

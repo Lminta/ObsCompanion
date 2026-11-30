@@ -14,7 +14,7 @@ export class ObsidianVaultFS implements VaultFS {
     this.adapter = adapter;
   }
 
-  async listFiles(): Promise<VaultFileStat[]> {
+  async listFiles(vaultDir = ""): Promise<VaultFileStat[]> {
     const out: VaultFileStat[] = [];
 
     const walk = async (dir: string): Promise<void> => {
@@ -42,7 +42,7 @@ export class ObsidianVaultFS implements VaultFS {
       }
     };
 
-    await walk("");
+    await walk(normalizeVaultPath(vaultDir));
     return out;
   }
 

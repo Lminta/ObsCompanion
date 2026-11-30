@@ -14,7 +14,8 @@ export interface VaultFileStat {
 }
 
 export interface VaultFS {
-  listFiles(): Promise<VaultFileStat[]>;
+  /** List files recursively, optionally starting in a vault-relative directory. */
+  listFiles(vaultDir?: string): Promise<VaultFileStat[]>;
   exists(vaultPath: string): Promise<boolean>;
   readBinary(vaultPath: string): Promise<Uint8Array>;
   readText(vaultPath: string): Promise<string>;

@@ -1,6 +1,8 @@
 import {
   BACKUPS_DIR,
   BASE_CACHE_DIR,
+  OBS_COMPANION_DIR,
+  OMALAUNCHER_STATE_PATH,
   SYNC_STATE_PATH,
 } from "../types.ts";
 
@@ -65,6 +67,7 @@ const DEFAULT_IGNORED_PREFIXES = [
 
 const DEFAULT_IGNORED_EXACT = new Set<string>([
   SYNC_STATE_PATH,
+  OMALAUNCHER_STATE_PATH,
   ".DS_Store",
   "Thumbs.db",
 ]);
@@ -78,6 +81,10 @@ export function shouldIgnoreFromSync(vaultPath: string, extraIgnorePatterns: str
   const norm = normalizeVaultPath(vaultPath);
   if (!norm) return true;
   if (DEFAULT_IGNORED_EXACT.has(norm)) return true;
+  if (dirnameVaultPath(norm) === OBS_COMPANION_DIR &&
+      /^omalauncher-state \(conflict .+\)\.json$/.test(basenameVaultPath(norm))) {
+    return true;
+  }
 
   for (const prefix of DEFAULT_IGNORED_PREFIXES) {
     if (norm.startsWith(prefix) || `${norm}/` === prefix) {

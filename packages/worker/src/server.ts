@@ -97,20 +97,13 @@ export function createWorkerServer(
 
       if (method === "POST" && url.pathname === "/capture") {
         const captureReq = await readJsonBody<CaptureRequest>(req);
-        const outcome = await runtime.withLock(async () => {
-          const result = await runtime.registry.processCapture(captureReq);
-          if (result.status === "done") {
-            if (runtime.omalauncherBridge) {
-              await runtime.omalauncherBridge.pushToAndroid().catch(() => {});
-            }
-            if (runtime.syncEngine) {
-              // Best-effort sync right after agent finishes
-              await runtime.syncEngine.sync().catch(() => {});
-            }
-          }
-          return result;
-        });
+        const outcome = await runtime.runDirectCapture(captureReq);
         sendJson(res, 200, outcome);
+        return;
+      }
+
+      if (method === "GET" && url.pathname === "/queue") {
+        sendJson(res, 200, await runtime.getQueue());
         return;
       }
 

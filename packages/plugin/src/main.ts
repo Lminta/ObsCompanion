@@ -1,5 +1,5 @@
 import { Notice, Plugin, TFile } from "obsidian";
-import type { CaptureRequest, MergeRequest, SyncReport } from "@obs-companion/core";
+import type { CaptureActivity, CaptureRequest, MergeRequest, SyncReport } from "@obs-companion/core";
 import {
   GoogleDriveProvider,
   InboxQueue,
@@ -8,11 +8,12 @@ import {
   buildGoogleAuthUrl,
   bytesToBase64,
   createPkcePair,
+  describeCapture,
   exchangeGoogleAuthCode,
   generateId,
 } from "@obs-companion/core";
 import { ObsidianVaultFS } from "./adapters/obsidian-fs.ts";
-import { ObsidianHttpClient } from "./adapters/obsidian-http.ts";
+import { ObsidianHttpClient, ObsidianHttpTimeoutError } from "./adapters/obsidian-http.ts";
 import { BridgeClient } from "./bridge/client.ts";
 import {
   ObsCompanionSettingTab,
@@ -21,6 +22,7 @@ import {
 } from "./settings.ts";
 import { CaptureModal, type CaptureSubmitPayload } from "./ui/capture-modal.ts";
 import { ClarifyModal } from "./ui/clarify-modal.ts";
+import { QUEUE_VIEW, QueueView } from "./ui/queue-view.ts";
 
 const DEFAULT_SECRETARY_RULES = `# AI Secretary Rules (ObsCompanion)
 
@@ -56,6 +58,7 @@ export default class ObsCompanionPlugin extends Plugin {
   private syncTimerId: number | null = null;
   private syncInFlight = false;
   private pkceSession: PendingPkceSession | null = null;
+  private readonly submittedCaptures = new Map<string, CaptureActivity>();
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -70,10 +73,19 @@ export default class ObsCompanionPlugin extends Plugin {
     }));
 
     this.addSettingTab(new ObsCompanionSettingTab(this.app, this));
+    this.registerView(QUEUE_VIEW, (leaf) => new QueueView(leaf, this));
 
     // Ribbon button for 1-tap capture on Linux & Android
     this.addRibbonIcon("sparkles", "ObsCompanion: New AI Secretary Capture", () => {
       void this.openCaptureModal();
+    });
+    this.addRibbonIcon("list-checks", "ObsCompanion: Processing queue", () => {
+      void this.openQueue();
+    });
+    this.addCommand({
+      id: "open-processing-queue",
+      name: "Open processing queue",
+      callback: () => void this.openQueue(),
     });
 
     this.addCommand({
@@ -270,11 +282,76 @@ export default class ObsCompanionPlugin extends Plugin {
     new CaptureModal(this.app, {
       activeAgent: this.settings.activeAgent,
       workerOnline,
+      agentAvailable: health?.agents.find((agent) => agent.id === this.settings.activeAgent)?.available,
       audioSupported,
       onSubmit: async (payload) => {
         await this.handleCaptureSubmit(payload, workerOnline);
       },
     }).open();
+  }
+
+  async openQueue(): Promise<void> {
+    const { workspace } = this.app;
+    let leaf = workspace.getLeavesOfType(QUEUE_VIEW)[0];
+    if (!leaf) {
+      leaf = workspace.getLeaf("tab");
+      await leaf.setViewState({ type: QUEUE_VIEW, active: true });
+    }
+    await workspace.revealLeaf(leaf);
+  }
+
+  async getQueueSnapshot() {
+    const [health, queue, pending] = await Promise.all([
+      this.bridge.checkHealth(2500),
+      this.bridge.getQueue().catch(() => null),
+      this.inbox.listPendingCaptures(),
+    ]);
+    const captures = new Map(this.submittedCaptures);
+    for (const { item } of pending) {
+      captures.set(item.id, {
+        ...describeCapture(item, item.preferredAgent),
+        detail: health
+          ? "Waiting for the worker to pick up this capture."
+          : "Saved to the vault inbox. Waiting for a worker.",
+      });
+    }
+    for (const capture of queue?.captures ?? []) captures.set(capture.id, capture);
+
+    const selected = health?.agents.find(({ id }) => id === this.settings.activeAgent);
+    let agentStatus = "Worker offline";
+    if (health) {
+      const name = selected?.displayName ?? this.settings.activeAgent;
+      if (!selected?.available) {
+        agentStatus = `${name} · Unavailable`;
+      } else if (queue) {
+        const hasWork = queue.captures.some(({ state }) => state === "processing" || state === "queued");
+        agentStatus = `${name} · ${hasWork || queue.syncing ? "Worker busy" : "Ready"}`;
+      } else {
+        agentStatus = `${name} · Online`;
+      }
+    }
+    return {
+      agentStatus,
+      syncing: Boolean(queue?.syncing || this.syncInFlight),
+      warning: health && !queue ? "Worker queue status is unavailable. Showing captures from this device." : undefined,
+      captures: [...captures.values()].sort((a, b) => {
+        const priority = (state: CaptureActivity["state"]) => state === "processing" ? 0 : state === "queued" ? 1 : 2;
+        return priority(a.state) - priority(b.state) ||
+          (a.state === "queued" ? a.createdAt.localeCompare(b.createdAt) : b.createdAt.localeCompare(a.createdAt));
+      }),
+    };
+  }
+
+  private rememberCapture(capture: CaptureActivity): void {
+    this.submittedCaptures.delete(capture.id);
+    this.submittedCaptures.set(capture.id, capture);
+    let finished = [...this.submittedCaptures.values()].filter(({ state }) => state !== "queued").length;
+    for (const [id, item] of this.submittedCaptures) {
+      if (finished <= 40) break;
+      if (item.state === "queued") continue;
+      this.submittedCaptures.delete(id);
+      finished--;
+    }
   }
 
   private async handleCaptureSubmit(
@@ -286,9 +363,6 @@ export default class ObsCompanionPlugin extends Plugin {
     const id = previousId ?? generateId("cap");
 
     if (workerOnline) {
-      this.updateStatusBar("Processing...");
-      const progressNotice = new Notice("ObsCompanion: agent is organizing your note...", 0);
-
       const req: CaptureRequest = {
         id,
         createdAt: new Date().toISOString(),
@@ -307,18 +381,14 @@ export default class ObsCompanionPlugin extends Plugin {
         translateToEnglish: this.settings.translateToEnglish,
         deviceId: this.settings.deviceId,
       };
+      const activity = describeCapture(req, req.agent);
+      this.rememberCapture({ ...activity, detail: "Submitted to the local worker." });
 
       try {
         const outcome = await this.bridge.sendCapture(req);
-        progressNotice.hide();
 
         if (outcome.status === "done") {
-          const filesCount = outcome.createdFiles.length + outcome.modifiedFiles.length;
-          new Notice(
-            `Secretary done (${filesCount} file${filesCount === 1 ? "" : "s"}): ${outcome.summary}`,
-            6000,
-          );
-          this.updateStatusBar("Ready");
+          this.rememberCapture({ ...activity, state: "done", detail: outcome.summary });
           if (this.settings.syncEnabled) {
             void this.runSyncNow(false);
           }
@@ -326,7 +396,7 @@ export default class ObsCompanionPlugin extends Plugin {
         }
 
         if (outcome.status === "needs_clarification") {
-          this.updateStatusBar("Needs input");
+          this.rememberCapture({ ...activity, state: "needs_clarification", detail: outcome.question });
           new ClarifyModal(this.app, {
             question: outcome.question,
             options: outcome.options,
@@ -338,11 +408,26 @@ export default class ObsCompanionPlugin extends Plugin {
           return;
         }
 
-        new Notice(`Local agent error: ${outcome.message}`, 7000);
-        this.updateStatusBar("Agent error");
+        this.rememberCapture({
+          ...activity, state: outcome.timedOut ? "timed_out" : "error", detail: outcome.message,
+        });
       } catch (err) {
-        progressNotice.hide();
+        const queue = await this.bridge.getQueue().catch(() => null);
+        const accepted = queue?.captures.find((capture) => capture.id === id);
+        if (accepted) {
+          if (accepted.state !== "queued" && accepted.state !== "processing") {
+            this.rememberCapture(accepted);
+          }
+          return;
+        }
+        if (err instanceof ObsidianHttpTimeoutError) {
+          this.rememberCapture({
+            ...activity, state: "timed_out", detail: "The worker did not confirm the capture. Check the queue and vault before resubmitting.",
+          });
+          return;
+        }
         console.warn("[obs-companion] Local worker call failed, falling back to inbox:", err);
+        this.submittedCaptures.delete(id);
         await this.enqueueToOfflineInbox(id, payload);
       }
       return;
@@ -364,13 +449,7 @@ export default class ObsCompanionPlugin extends Plugin {
     });
 
     if (this.settings.syncEnabled && this.settings.googleDrive?.refreshToken) {
-      new Notice("Agent offline — queued and uploading to Google Drive...", 4000);
       await this.runSyncNow(false);
-    } else {
-      new Notice(
-        "Agent offline — saved to .obs-companion/inbox/. Your worker will process it on next sync.",
-        6000,
-      );
     }
   }
 

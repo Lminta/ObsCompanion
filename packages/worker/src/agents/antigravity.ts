@@ -1,8 +1,10 @@
 import type { AgentCapabilities, AgentOutcome, MergeOutcome } from "@obs-companion/core";
+import type { WorkerConfig } from "../config.ts";
 import {
   type AgentAdapter,
   type AgentRunContext,
   checkBinary,
+  effortFlag,
   execProcess,
   parseMergeOutcome,
   parseSecretaryOutcome,
@@ -17,9 +19,11 @@ export class AntigravityAdapter implements AgentAdapter {
   };
 
   private readonly binary: string;
+  private readonly captureEffortArgs;
 
-  constructor(binary = "agy") {
+  constructor(binary = "agy", captureEffort: WorkerConfig["antigravityCaptureEffort"] = "low") {
     this.binary = binary;
+    this.captureEffortArgs = effortFlag(binary, captureEffort);
   }
 
   async isAvailable(): Promise<{ available: boolean; reason?: string }> {
@@ -27,9 +31,10 @@ export class AntigravityAdapter implements AgentAdapter {
   }
 
   async runSecretary(ctx: AgentRunContext): Promise<AgentOutcome> {
+    const effortArgs = await this.captureEffortArgs(ctx.vaultPath);
     const res = await execProcess(
       this.binary,
-      ["-p", ctx.prompt, "--dangerously-skip-permissions", "--output-format", "json"],
+      ["-p", ctx.prompt, "--dangerously-skip-permissions", "--output-format", "json", ...effortArgs],
       {
         cwd: ctx.vaultPath,
         timeoutMs: ctx.timeoutMs,

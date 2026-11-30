@@ -62,7 +62,23 @@ export type AgentOutcome =
   | {
       status: "error";
       message: string;
+      timedOut?: boolean;
     };
+
+export interface CaptureActivity {
+  id: string;
+  createdAt: string;
+  title: string;
+  agent?: AgentId;
+  state: "queued" | "processing" | "done" | "needs_clarification" | "error" | "timed_out";
+  startedAt?: string;
+  detail?: string;
+}
+
+export interface WorkerQueueResponse {
+  captures: CaptureActivity[];
+  syncing: boolean;
+}
 
 export interface MergeRequest {
   id: string;
@@ -156,4 +172,5 @@ export const BACKUPS_DIR = `${OBS_COMPANION_DIR}/backups`;
 export const BASE_CACHE_DIR = `${OBS_COMPANION_DIR}/base-cache`;
 export const NEEDS_REVIEW_DIR = "_needs_review";
 export const SYNC_STATE_PATH = `${OBS_COMPANION_DIR}/sync-state.json`;
+export const OMALAUNCHER_STATE_PATH = `${OBS_COMPANION_DIR}/omalauncher-state.json`;
 export const SECRETARY_RULES_FILE = "SECRETARY.md";

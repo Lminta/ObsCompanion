@@ -95,6 +95,18 @@ export async function checkBinary(binary: string): Promise<{ available: boolean;
   }
 }
 
+export function effortFlag(binary: string, effort: string): (cwd: string) => Promise<string[]> {
+  let supported: Promise<boolean> | undefined;
+  return async (cwd) => {
+    if (effort === "default") return [];
+    supported ??= execProcess(binary, ["--help"], { cwd, timeoutMs: 2500 }).then(
+      ({ stdout, stderr }) => /(?:^|\s)--effort(?:\s|$)/.test(`${stdout}\n${stderr}`),
+      () => false,
+    );
+    return (await supported) ? ["--effort", effort] : [];
+  };
+}
+
 /**
  * Extracts the last valid JSON object from an agent's stdout.
  * Handles:
@@ -187,7 +199,7 @@ export function extractAgentJson<T extends Record<string, unknown>>(rawStdout: s
 
 export function parseSecretaryOutcome(res: ExecResult, agentName: string): AgentOutcome {
   if (res.timedOut) {
-    return { status: "error", message: `${agentName} timed out.` };
+    return { status: "error", message: `${agentName} timed out.`, timedOut: true };
   }
   const parsed = extractAgentJson<Record<string, unknown>>(res.stdout);
   if (parsed) {

@@ -11,6 +11,7 @@ export interface CaptureSubmitPayload {
 export interface CaptureModalOptions {
   activeAgent: AgentId;
   workerOnline: boolean;
+  agentAvailable?: boolean;
   audioSupported: boolean;
   onSubmit: (payload: CaptureSubmitPayload) => Promise<void>;
 }
@@ -40,6 +41,8 @@ export class CaptureModal extends Modal {
   private recordedMime = "audio/webm";
   private recordTimer: number | null = null;
   private recordSeconds = 0;
+  private finishingRecording = false;
+  private draftText = "";
 
   constructor(app: App, opts: CaptureModalOptions) {
     super(app);
@@ -49,16 +52,17 @@ export class CaptureModal extends Modal {
   onOpen(): void {
     const { contentEl } = this;
     contentEl.empty();
+    this.modalEl.addClass("obs-companion-capture-dialog");
     contentEl.addClass("obs-companion-capture-modal");
 
     contentEl.createEl("h3", { text: "ObsCompanion — AI Secretary" });
 
     const badgeText = this.opts.workerOnline
-      ? `Local agent: ${this.opts.activeAgent}`
-      : `Agent offline → Google Drive queue (${this.opts.activeAgent})`;
+      ? `${this.opts.activeAgent} · ${this.opts.agentAvailable === false ? "Unavailable" : "Local worker online"}`
+      : `Worker offline · Vault inbox (${this.opts.activeAgent})`;
     const badge = contentEl.createDiv({
       text: badgeText,
-      cls: `obs-companion-route-badge ${this.opts.workerOnline ? "is-online" : ""}`,
+      cls: `obs-companion-route-badge ${this.opts.workerOnline && this.opts.agentAvailable !== false ? "is-online" : ""}`,
     });
     badge.setAttr("aria-label", badgeText);
 
@@ -69,6 +73,7 @@ export class CaptureModal extends Modal {
           "Write an idea, plan, task list, or thought... (Ctrl+Enter to send on autopilot)",
       },
     });
+    textarea.value = this.draftText;
 
     const actions = contentEl.createDiv({ cls: "obs-companion-actions" });
 
@@ -82,7 +87,9 @@ export class CaptureModal extends Modal {
       const voiceStatus = voiceRow.createSpan({ cls: "obs-companion-voice-status" });
 
       recordBtn.addEventListener("click", async () => {
+        if (this.finishingRecording) return;
         if (this.mediaRecorder && this.mediaRecorder.state === "recording") {
+          this.finishingRecording = true;
           this.mediaRecorder.stop();
           recordBtn.removeClass("is-recording");
           recordBtn.setText("🎙 Re-record");
@@ -111,11 +118,16 @@ export class CaptureModal extends Modal {
           this.mediaRecorder.onstop = async () => {
             this.stopTimer();
             this.stopStream();
-            const blob = new Blob(this.chunks, { type: this.recordedMime });
-            const ab = await blob.arrayBuffer();
-            this.recordedBytes = new Uint8Array(ab);
-            const kb = Math.max(1, Math.round(this.recordedBytes.byteLength / 1024));
-            voiceStatus.setText(`Recorded: ${this.recordSeconds}s (${kb} KB)`);
+            try {
+              const blob = new Blob(this.chunks, { type: this.recordedMime });
+              this.recordedBytes = new Uint8Array(await blob.arrayBuffer());
+              const kb = Math.max(1, Math.round(this.recordedBytes.byteLength / 1024));
+              voiceStatus.setText(`Recorded: ${this.recordSeconds}s (${kb} KB)`);
+            } catch {
+              new Notice("Could not read the recording. Please record again.");
+            } finally {
+              this.finishingRecording = false;
+            }
           };
 
           this.recordSeconds = 0;
@@ -145,27 +157,35 @@ export class CaptureModal extends Modal {
     });
 
     const handleSubmit = async () => {
+      if (submitBtn.disabled) return;
+      if (this.finishingRecording) return;
       if (this.mediaRecorder && this.mediaRecorder.state === "recording") {
         new Notice("Stop voice recording first.");
         return;
       }
-      const text = textarea.value.trim();
+      const text = textarea.value;
       const hasAudio = Boolean(this.recordedBytes && this.recordedBytes.byteLength > 0);
-      if (!text && !hasAudio) {
+      if (!text.trim() && !hasAudio) {
         new Notice("Enter text or record a voice memo first.");
         return;
       }
 
       submitBtn.disabled = true;
       submitBtn.setText("Sending...");
-      this.close();
-
-      await this.opts.onSubmit({
+      const payload: CaptureSubmitPayload = {
         source: hasAudio ? "voice" : "text",
-        text: text || undefined,
+        text: text.trim() ? text : undefined,
         audioBytes: this.recordedBytes ?? undefined,
         audioMimeType: hasAudio ? this.recordedMime : undefined,
-      });
+      };
+      this.draftText = text;
+      this.close();
+      try {
+        await this.opts.onSubmit(payload);
+      } catch (err) {
+        new Notice(`Could not save capture: ${err instanceof Error ? err.message : String(err)}`, 7000);
+        this.open();
+      }
     };
 
     submitBtn.addEventListener("click", () => {

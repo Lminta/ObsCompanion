@@ -1,7 +1,17 @@
+.obs-companion-capture-dialog {
+  width: min(46rem, 94vw);
+}
+
 .obs-companion-capture-modal {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+@media (min-width: 700px) {
+  .obs-companion-capture-modal .obs-companion-textarea {
+    min-height: min(32vh, 18rem);
+  }
 }
 
 .obs-companion-route-badge {
@@ -69,4 +79,65 @@
   min-height: 100px;
   font-family: var(--font-monospace);
   font-size: 12px;
+}
+
+.obs-companion-queue {
+  max-width: 52rem;
+  margin-inline: auto;
+  padding: clamp(12px, 3vw, 28px);
+}
+
+.obs-companion-queue-header,
+.obs-companion-queue-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.obs-companion-queue-header h2 {
+  margin: 0;
+}
+
+.obs-companion-queue-status {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.obs-companion-queue-list {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.obs-companion-queue-row {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  overflow-wrap: anywhere;
+}
+
+.obs-companion-queue-heading span {
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+
+.obs-companion-queue-heading .obs-companion-state-processing {
+  color: var(--text-accent);
+}
+
+.obs-companion-queue-heading .obs-companion-state-done {
+  color: var(--text-success);
+}
+
+.obs-companion-queue-heading .obs-companion-state-error,
+.obs-companion-queue-heading .obs-companion-state-timed_out {
+  color: var(--text-error);
 }

@@ -14,9 +14,13 @@ import type {
   MergeOutcome,
   RemoteFileMeta,
   StorageProvider,
+  WorkerQueueResponse,
 } from "@obs-companion/core";
 import type { AgentAdapter, AgentRunContext } from "../src/agents/base.ts";
+import { AntigravityAdapter } from "../src/agents/antigravity.ts";
 import { extractAgentJson } from "../src/agents/base.ts";
+import { ClaudeAdapter } from "../src/agents/claude.ts";
+import { CodexAdapter } from "../src/agents/codex.ts";
 import { AgentRegistry } from "../src/agents/registry.ts";
 import { createDefaultConfig } from "../src/config.ts";
 import { NodeVaultFS } from "../src/node-adapters.ts";
@@ -29,6 +33,7 @@ class MockAgentAdapter implements AgentAdapter {
   readonly capabilities;
   lastPrompt = "";
   lastAudioPath?: string;
+  beforeSecretary?: () => Promise<void>;
   nextSecretaryOutcome: AgentOutcome = {
     status: "done",
     summary: "Created note Ideas/Test.md",
@@ -52,6 +57,7 @@ class MockAgentAdapter implements AgentAdapter {
   }
 
   async runSecretary(ctx: AgentRunContext): Promise<AgentOutcome> {
+    await this.beforeSecretary?.();
     this.lastPrompt = ctx.prompt;
     this.lastAudioPath = ctx.audioFilePath;
     if (this.nextSecretaryOutcome.status === "done") {
@@ -117,6 +123,50 @@ describe("@obs-companion/worker JSON extraction", () => {
     assert.equal(parsed?.status, "done");
     assert.equal(parsed?.summary, "OK");
   });
+});
+
+it("uses capture effort across agent CLIs and preserves merge behavior", async () => {
+  const vaultPath = await fs.mkdtemp(path.join(os.tmpdir(), "obs-companion-effort-"));
+  try {
+    const binary = path.join(vaultPath, "agent");
+    const legacyBinary = path.join(vaultPath, "agent-legacy");
+    const agentScript = `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+if (args[0] === "--help") {
+  if (!process.argv[1].endsWith("-legacy")) console.log("  --effort <level>  Reasoning effort");
+} else {
+  process.stdin.resume();
+  process.stdin.on("end", () => {
+    fs.writeFileSync("args.json", JSON.stringify(args));
+    console.log(JSON.stringify({ status: "done", summary: "Test", createdFiles: [], modifiedFiles: [] }));
+  });
+}
+`;
+    await Promise.all([binary, legacyBinary].map((file) => fs.writeFile(file, agentScript, { mode: 0o755 })));
+    const ctx = { vaultPath, prompt: "Test note", timeoutMs: 5000 };
+    const readArgs = async () => JSON.parse(await fs.readFile(path.join(vaultPath, "args.json"), "utf8")) as string[];
+    const scenarios = [
+      { adapter: new AntigravityAdapter(binary), flag: "--effort", expected: "low" },
+      { adapter: new ClaudeAdapter(binary), flag: "--effort", expected: "low" },
+      { adapter: new CodexAdapter(binary), flag: "model_reasoning_effort", expected: 'model_reasoning_effort="low"' },
+    ];
+    for (const { adapter, flag, expected } of scenarios) {
+      await adapter.runSecretary(ctx);
+      const args = await readArgs();
+      assert.ok(args.includes(expected), `Missing capture effort for ${adapter.id}`);
+      if (flag === "--effort") assert.equal(args[args.indexOf(flag) + 1], expected);
+      await adapter.runMerge(ctx);
+      assert.ok(!(await readArgs()).some((arg) => arg.startsWith(flag)));
+    }
+
+    await new ClaudeAdapter(legacyBinary).runSecretary(ctx);
+    assert.ok(!(await readArgs()).includes("--effort"));
+    await new CodexAdapter(binary, "default").runSecretary(ctx);
+    assert.ok(!(await readArgs()).some((arg) => arg.startsWith("model_reasoning_effort")));
+  } finally {
+    await fs.rm(vaultPath, { recursive: true, force: true });
+  }
 });
 
 describe("@obs-companion/worker HTTP bridge & poller", () => {
@@ -247,6 +297,64 @@ describe("@obs-companion/worker HTTP bridge & poller", () => {
     const ok = (await okRes.json()) as AgentOutcome;
     assert.equal(ok.status, "done");
     assert.ok(agyMock.lastAudioPath?.endsWith("voice.webm"));
+  });
+
+  it("reports queued, active and timed-out captures while the worker lock is held", async () => {
+    const queueUrl = `${baseUrl}/queue`;
+    assert.equal((await fetch(queueUrl)).status, 401);
+    const readQueue = async () => {
+      const res = await fetch(queueUrl, { headers: { Authorization: `Bearer ${token}` } });
+      assert.equal(res.status, 200);
+      return (await res.json()) as WorkerQueueResponse;
+    };
+
+    const persisted = await runtime.inbox.enqueueCapture({
+      deviceId: "test-android",
+      source: "text",
+      text: "From the Android inbox",
+    });
+    const held = Promise.withResolvers<void>();
+    const running = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const oldOutcome = agyMock.nextSecretaryOutcome;
+    agyMock.nextSecretaryOutcome = { status: "error", timedOut: true, message: "Agent timed out." };
+    agyMock.beforeSecretary = () => {
+      running.resolve();
+      return finish.promise;
+    };
+
+    const lock = runtime.withLock(() => held.promise);
+    const request = runtime.runDirectCapture({
+      id: "queue-status-test",
+      createdAt: new Date().toISOString(),
+      deviceId: "test-pc",
+      source: "text",
+      text: "A local capture",
+    });
+    try {
+      const queued = await readQueue();
+      assert.equal(queued.captures.find(({ id }) => id === persisted.item.id)?.state, "queued");
+      assert.equal(queued.captures.find(({ id }) => id === "queue-status-test")?.state, "queued");
+
+      held.resolve();
+      await running.promise;
+      const processing = (await readQueue()).captures.find(({ id }) => id === "queue-status-test");
+      assert.equal(processing?.state, "processing");
+      assert.ok(processing.startedAt);
+
+      finish.resolve();
+      await request;
+      const failure = (await readQueue()).captures.find(({ id }) => id === "queue-status-test");
+      assert.equal(failure?.state, "timed_out");
+      assert.equal(failure.detail, "Agent timed out.");
+    } finally {
+      held.resolve();
+      finish.resolve();
+      await Promise.all([lock, request]);
+      agyMock.beforeSecretary = undefined;
+      agyMock.nextSecretaryOutcome = oldOutcome;
+      await runtime.inbox.removeCapture(persisted.jsonPath, persisted.item);
+    }
   });
 
   it("processes queued inbox items and deferred conflicts during poll cycle", async () => {

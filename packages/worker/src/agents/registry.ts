@@ -37,10 +37,11 @@ export class AgentRegistry {
     this.adapters = new Map<AgentId, AgentAdapter>([
       [
         "antigravity",
-        customAdapters?.antigravity ?? new AntigravityAdapter(config.binaries.antigravity),
+        customAdapters?.antigravity ??
+          new AntigravityAdapter(config.binaries.antigravity, config.antigravityCaptureEffort),
       ],
-      ["claude", customAdapters?.claude ?? new ClaudeAdapter(config.binaries.claude)],
-      ["codex", customAdapters?.codex ?? new CodexAdapter(config.binaries.codex)],
+      ["claude", customAdapters?.claude ?? new ClaudeAdapter(config.binaries.claude, config.claudeCaptureEffort)],
+      ["codex", customAdapters?.codex ?? new CodexAdapter(config.binaries.codex, config.codexCaptureEffort)],
     ]);
   }
 

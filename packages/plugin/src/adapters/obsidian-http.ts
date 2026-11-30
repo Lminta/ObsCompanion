@@ -1,6 +1,8 @@
 import { requestUrl } from "obsidian";
 import type { HttpClient, HttpRequest, HttpResponse } from "@obs-companion/core";
 
+export class ObsidianHttpTimeoutError extends Error {}
+
 /**
  * HttpClient implementation using Obsidian's built-in CORS-free `requestUrl`.
  * Works on both Linux Desktop and Android Mobile WebView.
@@ -24,15 +26,18 @@ export class ObsidianHttpClient implements HttpClient {
       throw: false,
     });
 
-    const response =
-      req.timeoutMs !== undefined
-        ? await Promise.race([
-            execute,
-            new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error(`HTTP timeout after ${req.timeoutMs}ms`)), req.timeoutMs),
-            ),
-          ])
-        : await execute;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const response = await (req.timeoutMs === undefined
+      ? execute
+      : Promise.race([
+          execute,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new ObsidianHttpTimeoutError(`HTTP timeout after ${req.timeoutMs}ms`)),
+              req.timeoutMs,
+            );
+          }),
+        ])).finally(() => clearTimeout(timer));
 
     const bytes = new Uint8Array(response.arrayBuffer);
     const headers: Record<string, string> = {};
