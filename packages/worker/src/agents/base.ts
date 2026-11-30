@@ -220,6 +220,9 @@ export function parseSecretaryOutcome(res: ExecResult, agentName: string): Agent
         commentary: Array.isArray(parsed.commentary)
           ? parsed.commentary.filter((entry) => entry && Number.isInteger(entry.note) && typeof entry.text === "string")
           : undefined,
+        organization: Array.isArray(parsed.organization)
+          ? parsed.organization.filter((entry) => entry && Number.isInteger(entry.note) && Array.isArray(entry.links) && entry.links.every(Number.isInteger))
+          : undefined,
         tagsUsed: Array.isArray(parsed.tagsUsed) ? parsed.tagsUsed.map(String) : undefined,
         linkedNotes: Array.isArray(parsed.linkedNotes)
           ? parsed.linkedNotes.map(String)

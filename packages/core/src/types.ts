@@ -66,6 +66,7 @@ export type AgentOutcome =
       modifiedFiles: string[];
       topicFiles?: string[];
       commentary?: Array<{ note: number; text: string }>;
+      organization?: Array<{ note: number; links: number[] }>;
       tagsUsed?: string[];
       linkedNotes?: string[];
     }
@@ -198,6 +199,7 @@ export const CONFLICTS_DIR = `${OBS_COMPANION_DIR}/conflicts`;
 export const BACKUPS_DIR = `${OBS_COMPANION_DIR}/backups`;
 export const BASE_CACHE_DIR = `${OBS_COMPANION_DIR}/base-cache`;
 export const COMMENTARY_DIR = `${OBS_COMPANION_DIR}/commentary`;
+export const AGENT_ATTEMPTS_DIR = `${OBS_COMPANION_DIR}/agent-attempts`;
 export const CAPTURE_SOURCES_DIR = "ObsCompanion Sources";
 export const NEEDS_REVIEW_DIR = "_needs_review";
 export const SYNC_STATE_PATH = `${OBS_COMPANION_DIR}/sync-state.json`;

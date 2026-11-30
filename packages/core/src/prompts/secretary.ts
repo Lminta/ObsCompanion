@@ -24,7 +24,7 @@ export function buildSecretaryPrompt(opts: SecretaryPromptOptions): string {
     "## Operating Mode: FULL AUTOPILOT",
     "- Act autonomously and complete the task end-to-end with minimal user interaction.",
     "- Return `needs_clarification` ONLY in extreme edge cases where the intent is completely impossible to infer or proceeding risks corrupting important data.",
-    "- In all other cases, inspect the existing vault structure and make a sensible decision.",
+    "- Look up only the specific topics and paths needed to file this capture.",
     "",
     ...(translateToEnglish
       ? [
@@ -55,20 +55,15 @@ export function buildSecretaryPrompt(opts: SecretaryPromptOptions): string {
     "     ```",
     `   - When appending to an existing note, add the new structured section and attach a collapsed \`${rawCalloutHeader} (<date>)\` block without removing previous content.`,
     "   - For a capture split across topics, keep the corresponding verbatim excerpts with each topic and preserve the complete input or transcript in one of the topic notes. Link to that note from the other outputs if readers need the full source.",
-    request.deferCommentary === undefined
-      ? "   - Put useful optional extra context in a collapsed `> [!note]- Agent commentary` callout. Omit it when there is nothing useful to add."
-      : "   - Focus this pass on filing the user's input. Omit optional Agent commentary from this pass.",
-    "4. **Proactive Vault Maintenance & Organization**:",
-    "   - **Update related existing notes** whenever the context of the new input implies an update or when doing so naturally improves the vault (e.g., adding reciprocal `[[wikilinks]]`, updating a project/index/MOC note, marking tasks done, or reflecting new decisions/status).",
-    "   - Limit moves, renames, and tag changes to notes directly affected by the capture.",
-    "   - Whenever you move or rename a note, update any affected `[[wikilinks]]` if needed, and **never discard existing user content or `> [!raw]- Raw input` blocks**.",
+    "4. **File this capture only.** Update notes that cover the input directly and add any essential index entries for the capture. Preserve existing user content and raw-input callouts.",
+    "   - Leave commentary, related-note cleanup, and vault reorganization for the single review after the capture queue drains. Do not move, rename, or delete existing notes during capture.",
     `5. Never edit or delete files inside \`${OBS_COMPANION_DIR}/\`, \`.obsidian/\`, or \`${CAPTURE_SOURCES_DIR}/\`.`,
     "",
   ];
 
   if (customRules && customRules.trim().length > 0) {
     sections.push(
-      `## User Rules (from ${SECRETARY_RULES_FILE})`,
+      `## User Rules (from ${SECRETARY_RULES_FILE}, for filing this capture only)`,
       customRules.trim(),
       "",
     );

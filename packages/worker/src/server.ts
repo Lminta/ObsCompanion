@@ -127,13 +127,15 @@ export function createWorkerServer(
 
       if (method === "POST" && url.pathname === "/merge") {
         const mergeReq = await readJsonBody<MergeRequest>(req);
-        const outcome = await runtime.withLock(() => runtime.registry.processMerge(mergeReq));
+        const outcome = await runtime.withLock(() => mergeReq.clarificationAnswer
+          ? runtime.registry.processMerge(mergeReq)
+          : runtime.processSyncMerge(mergeReq));
         sendJson(res, 200, outcome);
         return;
       }
 
       if (method === "POST" && url.pathname === "/sync") {
-        const result = await runtime.runPollCycle();
+        const result = await runtime.runPollCycle(url.searchParams.get("retryFailed") === "true");
         sendJson(res, 200, result);
         return;
       }

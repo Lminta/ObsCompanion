@@ -2,6 +2,8 @@ import type {
   AgentOutcome,
   CaptureActivity,
   CaptureRequest,
+  MergeOutcome,
+  MergeRequest,
   StorageProvider,
   SyncReport,
   WorkerQueueResponse,
@@ -15,9 +17,11 @@ import {
   dirnameVaultPath,
   formatNeedsReviewNote,
   generateId,
+  mergeConflictId,
   retainedSourcePath,
 } from "@obs-companion/core";
 import type { AgentRegistry } from "./agents/registry.ts";
+import { AgentAttempts } from "./agent-attempts.ts";
 import { originalSourceLink } from "./capture-notes.ts";
 import type { WorkerConfig } from "./config.ts";
 import { saveWorkerConfig } from "./config.ts";
@@ -52,7 +56,9 @@ export class WorkerRuntime {
   private syncing = false;
   private readonly captureActivity = new Map<string, CaptureActivity>();
   private readonly commentary: DeferredCommentary;
+  private readonly attempts: AgentAttempts;
   private commentaryInFlight = false;
+  private commentaryRequested = false;
 
   constructor(params: {
     config: WorkerConfig;
@@ -67,6 +73,7 @@ export class WorkerRuntime {
     this.vaultFs = new NodeVaultFS(params.config.vaultPath);
     this.inbox = new InboxQueue(this.vaultFs);
     this.commentary = new DeferredCommentary(this.vaultFs, this.registry);
+    this.attempts = new AgentAttempts(this.vaultFs);
     this.log = params.log ?? ((msg) => console.log(`[obs-worker] ${msg}`));
 
     const storage =
@@ -92,7 +99,7 @@ export class WorkerRuntime {
         storage,
         deviceId: params.config.deviceId,
         extraIgnorePatterns: params.config.extraIgnorePatterns,
-        mergeResolver: (req) => this.registry.processMerge(req),
+        mergeResolver: (req) => this.processSyncMerge(req),
         log: this.log,
       });
     }
@@ -102,7 +109,7 @@ export class WorkerRuntime {
         config: params.config.omalauncher,
         vaultFs: this.vaultFs,
         extraIgnorePatterns: params.config.extraIgnorePatterns,
-        mergeResolver: (req) => this.registry.processMerge(req),
+        mergeResolver: (req) => this.processSyncMerge(req),
         log: this.log,
       });
     }
@@ -119,12 +126,14 @@ export class WorkerRuntime {
   }
 
   async getQueue(): Promise<WorkerQueueResponse> {
-    const captures = new Map(
-      (await this.inbox.listPendingCaptures()).map(({ item }) => [
-        item.id,
-        describeCapture(item, item.preferredAgent ?? this.config.activeAgent),
-      ]),
-    );
+    const inbox = await this.inbox.listPendingCaptures();
+    const captures = new Map(await Promise.all(inbox.map(async ({ item }) => {
+      const last = await this.attempts.read<CaptureActivity>(`capture:${item.id}`);
+      const activity = describeCapture(item, item.preferredAgent ?? this.config.activeAgent);
+      return [item.id, last === null ? {
+        ...activity, state: "error" as const, detail: "Previous attempt was interrupted. Retry paused worker jobs to resume.",
+      } : last ?? activity] as const;
+    })));
     for (const { capture } of await this.commentary.pending().catch(() => [])) captures.set(capture.id, capture);
     for (const [id, activity] of this.captureActivity) captures.set(id, activity);
     return { captures: [...captures.values()], syncing: this.syncing };
@@ -176,7 +185,7 @@ export class WorkerRuntime {
     switch (outcome.status) {
       case "done": {
         const complete: CaptureActivity = { ...capture, state: "done", detail: outcome.summary };
-        if (request.deferCommentary) {
+        if (request.deferCommentary !== false) {
           try {
             complete.commentary = await this.commentary.enqueue(complete, outcome) ? "queued" : "omitted";
           } catch (err) {
@@ -200,48 +209,77 @@ export class WorkerRuntime {
   }
 
   private scheduleCommentary(): void {
-    if (this.commentaryInFlight) return;
+    if (this.commentaryInFlight) {
+      this.commentaryRequested = true;
+      return;
+    }
     this.commentaryInFlight = true;
-    void this.runIdleCommentary().then((processed) => {
+    void this.runIdleCommentary().catch((err) => this.log(`Batch review error: ${err}`)).finally(() => {
       this.commentaryInFlight = false;
-      if (processed) this.scheduleCommentary();
-    }, (err) => {
-      this.commentaryInFlight = false;
-      this.log(`Commentary queue error: ${err}`);
+      if (this.commentaryRequested) {
+        this.commentaryRequested = false;
+        this.scheduleCommentary();
+      }
     });
   }
 
-  private async runIdleCommentary(): Promise<boolean> {
-    const job = await this.withLock(async () => {
-      const [job] = await this.commentary.pending();
-      if (!job) return;
+  private async runIdleCommentary(): Promise<void> {
+    const batch = await this.withLock(async () => {
+      const pending = await this.commentary.pending();
+      if (!pending.length) return;
       const inbox = await this.inbox.listPendingCaptures();
+      for (const { item } of inbox) {
+        if (await this.attempts.read(`capture:${item.id}`) === undefined) return;
+      }
+      const notes = await this.commentary.prepare(pending);
       if ([...this.captureActivity.values()].some(({ state }) => state === "queued" || state === "processing")) return;
-      if (inbox.some(({ item }) => !this.captureActivity.has(item.id))) return;
-      this.rememberCapture({ ...job.capture, commentary: "processing" });
-      return job;
+      const jobs = await this.commentary.claim(pending);
+      if (!jobs.length) return;
+      for (const { capture } of jobs) this.rememberCapture({ ...capture, commentary: "processing" });
+      return { jobs, notes };
     });
-    if (!job) return false;
+    if (!batch) return;
 
-    let status: CaptureActivity["commentary"] = "error";
+    const { jobs, notes } = batch;
+    let updated: Set<string> | undefined;
     try {
-      // The agent works in a disposable directory so new captures can proceed while it drafts.
-      const draft = await this.commentary.generate(job);
+      // The single review drafts against a snapshot, so new captures can proceed.
+      const review = await this.commentary.generate(notes, jobs[0].capture.agent);
       await this.withLock(async () => {
-        const added = await this.commentary.apply(job, draft);
-        status = added ? "done" : "omitted";
-        if (added) {
-          await this.omalauncherBridge?.pushToAndroid().catch((err) => this.log(`Commentary Android sync error: ${err}`));
-          await this.syncVault().catch((err) => this.log(`Commentary Drive sync error: ${err}`));
+        updated = await this.commentary.apply(jobs, notes, review);
+        if (updated.size) {
+          await this.omalauncherBridge?.pushToAndroid().catch((err) => this.log(`Batch review Android sync error: ${err}`));
+          await this.syncVault().catch((err) => this.log(`Batch review Drive sync error: ${err}`));
         }
       });
     } catch (err) {
-      this.log(`Commentary failed for ${job.capture.id}: ${err}`);
+      this.log(`Batch review failed for ${jobs.length} captures: ${err}`);
     } finally {
-      this.rememberCapture({ ...job.capture, commentary: status });
-      await this.commentary.remove(job);
+      for (const job of jobs) {
+        const status = !updated ? "error" : job.notes.some((path) => updated?.has(path)) ? "done" : "omitted";
+        this.rememberCapture({ ...job.capture, commentary: status });
+        await this.commentary.finish(job).catch((err) => this.log(`Could not clear a completed batch review: ${err}`));
+      }
     }
-    return true;
+  }
+
+  async processSyncMerge(request: MergeRequest, retryFailed = false): Promise<MergeOutcome> {
+    const key = mergeConflictId(request);
+    const previous = await this.attempts.read<MergeOutcome>(key);
+    if (previous !== undefined && (!retryFailed || (previous && previous.status !== "error"))) {
+      return previous ?? { status: "error", message: "The previous merge attempt was interrupted." };
+    }
+    if (!await this.attempts.begin(key, retryFailed && previous !== undefined)) {
+      return { status: "error", message: "This conflict already has an attempt." };
+    }
+    let outcome: MergeOutcome;
+    try {
+      outcome = await this.registry.processMerge(request);
+    } catch (err) {
+      outcome = { status: "error", message: err instanceof Error ? err.message : String(err) };
+    }
+    await this.attempts.finish(key, outcome);
+    return outcome;
   }
 
   private async syncVault(): Promise<SyncReport | undefined> {
@@ -263,7 +301,7 @@ export class WorkerRuntime {
     }
   }
 
-  async runPollCycle(): Promise<PollCycleResult> {
+  async runPollCycle(retryFailed = false): Promise<PollCycleResult> {
     return this.withLock(async () => {
       const result: PollCycleResult = {
         processedInbox: [],
@@ -325,18 +363,31 @@ export class WorkerRuntime {
 
       // 2. Resolve deferred conflicts queued by offline devices (e.g. Android without worker)
       const pendingConflicts = await this.inbox.listPendingConflicts();
+      const retriedConflicts = new Set<string>();
       for (const { path: conflictPath, pkg } of pendingConflicts) {
         try {
+          const key = mergeConflictId(pkg);
+          const retry = retryFailed && !retriedConflicts.has(key);
+          retriedConflicts.add(key);
+          const last = await this.attempts.read<MergeOutcome>(key);
+          if (last !== undefined && !retry && last?.status !== "merged" && last?.status !== "needs_clarification") continue;
+          if (await this.vaultFs.exists(pkg.filePath)) {
+            const current = await this.vaultFs.readText(pkg.filePath);
+            if (last?.status === "merged" && current === last.mergedContent) {
+              await this.inbox.removeConflict(conflictPath);
+              mutatedVault = true;
+              continue;
+            }
+            if (current !== pkg.localContent && current !== pkg.remoteContent) continue;
+          }
           this.log(`Resolving deferred conflict for ${pkg.filePath} (${pkg.id})`);
-          const outcome = await this.registry.processMerge({
-            id: pkg.id,
-            filePath: pkg.filePath,
-            baseContent: pkg.baseContent,
-            localContent: pkg.localContent,
-            remoteContent: pkg.remoteContent,
-          });
+          const outcome = await this.processSyncMerge(pkg, retry);
 
           if (outcome.status === "merged") {
+            if (await this.vaultFs.exists(pkg.filePath)) {
+              const current = await this.vaultFs.readText(pkg.filePath);
+              if (current !== pkg.localContent && current !== pkg.remoteContent && current !== outcome.mergedContent) continue;
+            }
             await this.vaultFs.ensureDir(dirnameVaultPath(pkg.filePath));
             await this.vaultFs.writeText(pkg.filePath, outcome.mergedContent);
             await this.inbox.removeConflict(conflictPath);
@@ -360,6 +411,7 @@ export class WorkerRuntime {
             mutatedVault = true;
           } else {
             result.errors.push(`Merge failed for ${pkg.filePath}: ${outcome.message}`);
+            this.log(`Merge paused for ${pkg.filePath} (${pkg.id}): ${outcome.message}`);
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -369,10 +421,22 @@ export class WorkerRuntime {
 
       // 3. Process queued raw captures from `.obs-companion/inbox/`
       const pendingInbox = await this.inbox.listPendingCaptures();
+      const seenCaptures = new Set<string>();
       for (const { path: jsonPath, item } of pendingInbox) {
         try {
+          if (seenCaptures.has(item.id)) continue;
+          seenCaptures.add(item.id);
+          const key = `capture:${item.id}`;
+          const last = await this.attempts.read<CaptureActivity>(key);
+          if (last?.state === "done" || last?.state === "needs_clarification") {
+            await this.inbox.removeCapture(jsonPath, item);
+            mutatedVault = true;
+            continue;
+          }
+          if (last !== undefined && !retryFailed) continue;
           const attachment = item.file?.vaultPath ?? item.audioVaultPath;
           if (attachment && !(await this.vaultFs.exists(attachment))) continue;
+          if (!await this.attempts.begin(key, last !== undefined)) continue;
           this.log(`Processing inbox capture ${item.id} (${item.source} from ${item.deviceId})`);
           const outcome = await this.processCapture({
             id: item.id,
@@ -395,6 +459,7 @@ export class WorkerRuntime {
           });
 
           if (outcome.status === "done") {
+            await this.attempts.finish(key, this.captureActivity.get(item.id)!);
             await this.inbox.removeCapture(jsonPath, item);
             result.processedInbox.push(item.id);
             mutatedVault = true;
@@ -414,12 +479,17 @@ export class WorkerRuntime {
             const original = originalName && retainedSourcePath(item.id, originalName);
             const link = original && await this.vaultFs.exists(original) ? `\n${originalSourceLink(original)}\n` : "";
             await this.vaultFs.writeText(review.path, review.content + link);
+            await this.attempts.finish(key, this.captureActivity.get(item.id)!);
             await this.inbox.removeCapture(jsonPath, item);
             result.reviewNotesCreated.push(review.path);
             mutatedVault = true;
           } else {
+            const capture = this.captureActivity.get(item.id)!;
+            const paused = { ...capture, detail: `${outcome.message} Automatic retries paused.` };
+            await this.attempts.finish(key, paused);
+            this.rememberCapture(paused);
             result.errors.push(`Capture ${item.id} failed: ${outcome.message}`);
-            this.log(`Capture ${item.id} failed (kept in inbox): ${outcome.message}`);
+            this.log(`Capture ${item.id} paused (kept in inbox): ${outcome.message}`);
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);

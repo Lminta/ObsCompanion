@@ -21,11 +21,11 @@ const STATE_LABEL: Record<CaptureActivity["state"], string> = {
 };
 
 const COMMENTARY_LABEL = {
-  queued: "Commentary waiting for an idle queue",
-  processing: "Writing optional commentary",
-  done: "Commentary added",
-  omitted: "No commentary added",
-  error: "Commentary failed. The notes are available.",
+  queued: "Batch review waiting for the queue to finish",
+  processing: "Reviewing the completed batch",
+  done: "Batch review added commentary or links",
+  omitted: "Batch review finished",
+  error: "Batch review failed. The notes are available.",
 };
 
 function isLongRunning(capture: CaptureActivity): boolean {

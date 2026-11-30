@@ -124,6 +124,16 @@ export class BridgeClient {
     return res.json<WorkerQueueResponse>();
   }
 
+  async retryBackgroundJobs(): Promise<{ processedInbox: string[]; resolvedConflicts: string[]; errors: string[] }> {
+    const res = await this.http.request({
+      url: `${this.baseUrl()}/sync?retryFailed=true`,
+      method: "POST",
+      headers: this.authHeaders(),
+    });
+    if (res.status !== 200) throw new Error(`Worker returned HTTP ${res.status}.`);
+    return res.json();
+  }
+
   async summarize(content: string): Promise<string> {
     const res = await this.http.request({
       url: `${this.baseUrl()}/summarize`,

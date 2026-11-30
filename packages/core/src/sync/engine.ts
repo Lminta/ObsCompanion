@@ -1,5 +1,5 @@
 import { formatNeedsReviewNote } from "../formatting/note-format.ts";
-import { InboxQueue } from "../inbox/queue.ts";
+import { InboxQueue, mergeConflictId } from "../inbox/queue.ts";
 import type {
   DeferredConflictPackage,
   MergeOutcome,
@@ -8,9 +8,10 @@ import type {
 import {
   BACKUPS_DIR,
   BASE_CACHE_DIR,
+  CONFLICTS_DIR,
   SYNC_STATE_PATH,
 } from "../types.ts";
-import { generateId, sha256Bytes, sha256Text } from "../utils/hash.ts";
+import { sha256Bytes, sha256Text } from "../utils/hash.ts";
 import {
   dirnameVaultPath,
   isMarkdownPath,
@@ -363,10 +364,18 @@ export class SyncEngine {
             } else {
               // TRUE CONFLICT: both sides diverged!
               const rBytes = remoteBytes ?? (await this.storage.downloadFile(remote));
+              const markdown = isMarkdownPath(path);
+              const localText = markdown ? decoder.decode(localBytes) : "";
+              const remoteText = markdown ? decoder.decode(rBytes) : "";
+              const conflictId = markdown ? mergeConflictId({ filePath: path, localContent: localText, remoteContent: remoteText }) : undefined;
+              if (conflictId) {
+                const pendingPath = joinVaultPath(CONFLICTS_DIR, `${conflictId}.json`);
+                if (remoteMap.has(pendingPath) || await this.fs.exists(pendingPath)) continue;
+              }
               const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
               const backups = await this.saveConflictBackups(path, localBytes, rBytes, stamp);
 
-              if (!isMarkdownPath(path)) {
+              if (!conflictId) {
                 // Binary or non-markdown: preserve both without invoking AI
                 const sibling = conflictSiblingPath(path, this.deviceId, stamp);
                 await this.fs.writeBinary(sibling, rBytes);
@@ -398,10 +407,7 @@ export class SyncEngine {
               }
 
               // Markdown conflict -> 3-way AI merge (or defer to PC worker via Google Drive)
-              const localText = decoder.decode(localBytes);
-              const remoteText = decoder.decode(rBytes);
               const baseContent = await this.loadBaseSnapshot(prev);
-              const conflictId = generateId("merge");
 
               let handled = false;
               if (this.mergeResolver) {

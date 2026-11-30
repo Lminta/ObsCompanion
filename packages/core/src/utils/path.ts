@@ -1,4 +1,5 @@
 import {
+  AGENT_ATTEMPTS_DIR,
   BACKUPS_DIR,
   BASE_CACHE_DIR,
   CAPTURE_SOURCES_DIR,
@@ -65,6 +66,7 @@ const DEFAULT_IGNORED_PREFIXES = [
   `${BACKUPS_DIR}/`,
   `${BASE_CACHE_DIR}/`,
   `${COMMENTARY_DIR}/`,
+  `${AGENT_ATTEMPTS_DIR}/`,
   ".obsidian/plugins/obs-companion/",
 ];
 

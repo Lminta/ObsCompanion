@@ -5,10 +5,16 @@ import type {
   CaptureSource,
   DeferredConflictPackage,
   InboxItem,
+  MergeRequest,
 } from "../types.ts";
 import { CONFLICTS_DIR, INBOX_DIR } from "../types.ts";
 import { base64ToBytes, generateId, sha256Text } from "../utils/hash.ts";
 import { joinVaultPath, normalizeVaultPath } from "../utils/path.ts";
+
+export function mergeConflictId(request: Pick<MergeRequest, "filePath" | "localContent" | "remoteContent">): string {
+  const versions = [sha256Text(request.localContent), sha256Text(request.remoteContent)].sort();
+  return `merge-${sha256Text(JSON.stringify([normalizeVaultPath(request.filePath), ...versions]))}`;
+}
 
 function mimeToExt(mimeType: string): string {
   const lower = mimeType.toLowerCase();

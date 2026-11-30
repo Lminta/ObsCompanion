@@ -150,10 +150,10 @@ describe("@obs-companion/core utilities", () => {
       customRules: "Place tasks in Tasks/",
     });
     assert.match(sec, /FULL AUTOPILOT/);
-    assert.match(sec, /Proactive Vault Maintenance/);
+    assert.match(sec, /File this capture only/);
     assert.match(sec, /A single text or recording can create or update several notes/);
     assert.match(sec, /project hub as a short index/);
-    assert.match(sec, /> \[!note\]- Agent commentary/);
+    assert.match(sec, /Leave commentary, related-note cleanup, and vault reorganization for the single review after the capture queue drains/);
     assert.match(sec, /> \[!raw\]- Raw input/);
     assert.match(sec, /Place tasks in Tasks\//);
     assert.doesNotMatch(sec, /ENGLISH NOTES/);

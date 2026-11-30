@@ -66,7 +66,9 @@ flowchart LR
 
 All backends accept plain-text uploads such as Markdown and TXT (up to 64 KB). The media limit is 30 MB. Captured originals are stored under `ObsCompanion Sources/` and sync alongside other vault files.
 
-In the plugin settings, **Add agent commentary after captures** controls whether the worker can add a collapsed callout once the capture queue is idle. For Codex, set `"codexCaptureFastMode": true` in the worker configuration and restart it to opt into the fast service tier for capture runs.
+In the plugin settings, **Review captured notes after the queue drains** enables one follow-up for the entire completed batch. The review can add collapsed commentary and organize links between the batch notes. Failed background captures and merges stay in the vault for an explicit **Retry paused worker jobs** command.
+
+For Codex, set `"codexCaptureFastMode": true` in the worker configuration and restart it to opt into the fast service tier for capture runs.
 
 ---
 

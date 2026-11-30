@@ -36,6 +36,7 @@ class MockAgentAdapter implements AgentAdapter {
   readonly capabilities;
   lastPrompt = "";
   lastAudioPath?: string;
+  mergeAttempts = 0;
   beforeSecretary?: (ctx: AgentRunContext) => Promise<void>;
   readOnlyOutcome?: AgentOutcome;
   nextSecretaryOutcome: AgentOutcome = {
@@ -76,6 +77,7 @@ class MockAgentAdapter implements AgentAdapter {
   }
 
   async runMerge(ctx: AgentRunContext): Promise<MergeOutcome> {
+    this.mergeAttempts++;
     this.lastPrompt = ctx.prompt;
     return this.nextMergeOutcome;
   }
@@ -421,7 +423,7 @@ describe("@obs-companion/worker HTTP bridge & poller", () => {
   });
 });
 
-it("retains one offline original and runs deferred commentary behind pending captures", async () => {
+it("retains one offline original and reviews a drained batch in a single agent run", async () => {
   const vaultPath = await fs.mkdtemp(path.join(os.tmpdir(), "obs-companion-sources-"));
   const config = createDefaultConfig({ vaultPath });
   const adapter = new MockAgentAdapter("antigravity", true);
@@ -430,13 +432,22 @@ it("retains one offline original and runs deferred commentary behind pending cap
   const began = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   const firstId = "needs-commentary";
-  adapter.readOnlyOutcome = {
-    status: "done", summary: "Reviewed", createdFiles: [], modifiedFiles: [],
-    commentary: [{ note: 1, text: "Useful idea\n\n- Next step" }],
-  };
+  let reviews = 0;
   adapter.beforeSecretary = async (ctx) => {
     if (!ctx.readOnly) return;
+    reviews++;
     assert.notEqual(ctx.vaultPath, vaultPath);
+    const reviewed = JSON.parse(ctx.prompt.split("\n").at(-1)!) as Array<{ note: number; path: string }>;
+    const noteNumber = (path: string) => {
+      const note = reviewed.find((entry) => entry.path === path);
+      assert.ok(note, `Batch review includes ${path}`);
+      return note.note;
+    };
+    adapter.readOnlyOutcome = {
+      status: "done", summary: "Reviewed", createdFiles: [], modifiedFiles: [],
+      commentary: [{ note: noteNumber("Ideas/Test.md"), text: "Useful idea\n\n- Next step" }],
+      organization: [{ note: noteNumber("Ideas/Hub.md"), links: [noteNumber("Ideas/A.md"), noteNumber("Ideas/B.md")] }],
+    };
     began.resolve();
     await finish.promise;
   };
@@ -453,6 +464,7 @@ it("retains one offline original and runs deferred commentary behind pending cap
     });
     await runtime.withLock(async () => {});
     assert.equal((await runtime.getQueue()).captures.find(({ id }) => id === firstId)?.commentary, "queued");
+    assert.equal(reviews, 0);
 
     adapter.nextSecretaryOutcome = {
       status: "done", summary: "Filed from the inbox", createdFiles: ["Ideas/A.md", "Ideas/B.md", "Ideas/Hub.md"],
@@ -473,13 +485,58 @@ it("retains one offline original and runs deferred commentary behind pending cap
     finish.resolve();
     for (let attempt = 0; attempt < 100 && (await runtime.vaultFs.listFiles(COMMENTARY_DIR)).length; attempt++) await delay(10);
     assert.equal((await runtime.getQueue()).captures.find(({ id }) => id === firstId)?.commentary, "done");
+    assert.equal((await runtime.getQueue()).captures.find(({ id }) => id === item.id)?.commentary, "done");
     await runtime.runPollCycle();
+    await runtime.withLock(async () => {});
+    assert.equal(reviews, 1);
     const note = await runtime.vaultFs.readText("Ideas/Test.md");
     assert.equal(note.match(/\[!note\]- Agent commentary/g)?.length, 1);
     assert.match(note, /> Useful idea\n>\n> - Next step/);
     assert.match(note, /> Raw note/);
+    assert.match(adapter.lastPrompt, /Ideas\/Test\.md/);
+    assert.match(adapter.lastPrompt, /Ideas\/Hub\.md/);
+    assert.match(await runtime.vaultFs.readText("Ideas/Hub.md"), /## Related notes\n\n- \[\[Ideas\/A\]\]\n- \[\[Ideas\/B\]\]/);
   } finally {
     finish.resolve();
+    await fs.rm(vaultPath, { recursive: true, force: true });
+  }
+});
+
+it("pauses failed inbox captures and duplicate merge attempts across worker restarts", async () => {
+  const vaultPath = await fs.mkdtemp(path.join(os.tmpdir(), "obs-companion-attempts-"));
+  const config = createDefaultConfig({ vaultPath });
+  const adapter = new MockAgentAdapter("antigravity", true);
+  const makeRuntime = () => new WorkerRuntime({ config, registry: new AgentRegistry(config, { antigravity: adapter }), log: () => {} });
+  const runtime = makeRuntime();
+  let captures = 0;
+  adapter.beforeSecretary = async () => { captures++; };
+  adapter.nextSecretaryOutcome = { status: "error", message: "Agent quota exceeded" };
+  adapter.nextMergeOutcome = { status: "error", message: "Agent quota exceeded" };
+  try {
+    const { item } = await runtime.inbox.enqueueCapture({ deviceId: "offline", source: "text", text: "Retain me" });
+    const conflict = {
+      version: 1 as const, id: "old-conflict-id", createdAt: new Date().toISOString(), deviceId: "offline",
+      filePath: "Ideas/Conflict.md", localContent: "# First", remoteContent: "# Second",
+      localBackupPath: "backups/local", remoteBackupPath: "backups/remote",
+    };
+    await runtime.inbox.enqueueConflict(conflict);
+    await runtime.inbox.enqueueConflict({ ...conflict, id: "duplicate", localContent: conflict.remoteContent, remoteContent: conflict.localContent });
+    await runtime.runPollCycle();
+    await runtime.runPollCycle();
+    const restarted = makeRuntime();
+    await restarted.runPollCycle();
+    assert.equal(captures, 1);
+    assert.equal(adapter.mergeAttempts, 1);
+    const paused = (await restarted.getQueue()).captures.find(({ id }) => id === item.id);
+    assert.equal(paused?.state, "error");
+    assert.match(paused?.detail ?? "", /Automatic retries paused/);
+    assert.equal((await restarted.inbox.listPendingCaptures()).length, 1);
+    assert.equal((await restarted.inbox.listPendingConflicts()).length, 2);
+    await restarted.runPollCycle(true);
+    await restarted.runPollCycle();
+    assert.equal(captures, 2);
+    assert.equal(adapter.mergeAttempts, 2);
+  } finally {
     await fs.rm(vaultPath, { recursive: true, force: true });
   }
 });

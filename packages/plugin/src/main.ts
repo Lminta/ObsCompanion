@@ -133,6 +133,20 @@ export default class ObsCompanionPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "retry-background-jobs",
+      name: "Retry paused worker jobs",
+      callback: async () => {
+        try {
+          const result = await this.bridge.retryBackgroundJobs();
+          const completed = result.processedInbox.length + result.resolvedConflicts.length;
+          new Notice(`Worker retry finished. ${completed} completed, ${result.errors.length} errors.`);
+        } catch (err) {
+          new Notice(`Could not retry worker jobs. ${err instanceof Error ? err.message : String(err)}`);
+        }
+      },
+    });
+
+    this.addCommand({
       id: "open-rules",
       name: "Open / Create SECRETARY.md Rules",
       callback: () => {
@@ -351,7 +365,7 @@ export default class ObsCompanionPlugin extends Plugin {
       } else if (queue) {
         const hasWork = queue.captures.some(({ state }) => state === "processing" || state === "queued");
         const commenting = queue.captures.some(({ commentary }) => commentary === "processing");
-        agentStatus = `${name} · ${hasWork || queue.syncing ? "Worker busy" : commenting ? "Writing commentary" : "Ready"}`;
+        agentStatus = `${name} · ${hasWork || queue.syncing ? "Worker busy" : commenting ? "Reviewing batch" : "Ready"}`;
       } else {
         agentStatus = `${name} · Online`;
       }

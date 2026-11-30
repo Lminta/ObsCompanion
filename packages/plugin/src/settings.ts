@@ -95,8 +95,8 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Add agent commentary after captures")
-      .setDesc("When the queue is idle, a second agent pass can add a collapsed callout to captured notes.")
+      .setName("Review captured notes after the queue drains")
+      .setDesc("One agent pass adds useful commentary and organizes links across the completed batch.")
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.deferCommentary).onChange(async (val) => {
           this.plugin.settings.deferCommentary = val;
