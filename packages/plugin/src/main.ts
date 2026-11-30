@@ -17,7 +17,7 @@ import {
 } from "@obs-companion/core";
 import { ObsidianVaultFS } from "./adapters/obsidian-fs.ts";
 import { ObsidianHttpClient, ObsidianHttpTimeoutError } from "./adapters/obsidian-http.ts";
-import { BridgeClient } from "./bridge/client.ts";
+import { BridgeClient, WorkerQueueHttpError } from "./bridge/client.ts";
 import {
   ObsCompanionSettingTab,
   type ObsCompanionSettings,
@@ -340,21 +340,30 @@ export default class ObsCompanionPlugin extends Plugin {
   }
 
   async getQueueSnapshot(): Promise<QueueSnapshot> {
-    const [health, queue, pending] = await Promise.all([
+    const [health, { queue, queueError }, pending] = await Promise.all([
       this.bridge.checkHealth(2500),
-      this.bridge.getQueue().catch(() => null),
+      this.bridge.getQueue().then(
+        (queue) => ({ queue, queueError: undefined }),
+        (queueError: unknown) => ({ queue: null, queueError }),
+      ),
       this.inbox.listPendingCaptures(),
     ]);
     const captures = new Map(this.submittedCaptures);
-    for (const { item } of pending) {
-      captures.set(item.id, {
-        ...describeCapture(item, item.preferredAgent),
-        detail: health
-          ? "Waiting for the worker to pick up this capture."
-          : "Saved to the vault inbox. Waiting for a worker.",
-      });
-    }
     for (const capture of queue?.captures ?? []) captures.set(capture.id, capture);
+    const localCaptures = pending
+      .filter(({ item }) => !captures.has(item.id))
+      .map(({ item }) => describeCapture(item, item.preferredAgent));
+
+    let warning: string | undefined;
+    if (health && !queue) {
+      if (queueError instanceof WorkerQueueHttpError && queueError.status === 401) {
+        warning = "The worker rejected the queue request. Check the Worker Bearer Token in settings.";
+      } else if (queueError instanceof WorkerQueueHttpError && queueError.status === 404) {
+        warning = "This worker does not provide queue status. Update the worker to view it.";
+      } else {
+        warning = "Could not read the worker queue. Retrying…";
+      }
+    }
 
     const selected = health?.agents.find(({ id }) => id === this.settings.activeAgent);
     let agentStatus = "Worker offline";
@@ -374,7 +383,8 @@ export default class ObsCompanionPlugin extends Plugin {
       agentStatus,
       agentAvailable: Boolean(selected?.available),
       syncing: Boolean(queue?.syncing || this.syncInFlight),
-      warning: health && !queue ? "Worker queue status is unavailable. Showing captures from this device." : undefined,
+      warning,
+      localCaptures,
       captures: [...captures.values()].sort((a, b) => {
         const priority = (state: CaptureActivity["state"]) => state === "processing" ? 0 : state === "queued" ? 1 : 2;
         return priority(a.state) - priority(b.state) ||

@@ -206,6 +206,7 @@ export interface GoogleDriveCredentials {
 
 export const OBS_COMPANION_DIR = ".obs-companion";
 export const INBOX_DIR = `${OBS_COMPANION_DIR}/inbox`;
+export const CAPTURE_RECEIPTS_DIR = `${OBS_COMPANION_DIR}/capture-receipts`;
 export const CONFLICTS_DIR = `${OBS_COMPANION_DIR}/conflicts`;
 export const BACKUPS_DIR = `${OBS_COMPANION_DIR}/backups`;
 export const BASE_CACHE_DIR = `${OBS_COMPANION_DIR}/base-cache`;

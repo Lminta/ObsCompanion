@@ -22,6 +22,12 @@ export interface BridgeConfig {
   activeAgent: AgentId;
 }
 
+export class WorkerQueueHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`Worker queue returned HTTP ${status}`);
+  }
+}
+
 export class BridgeClient {
   private readonly http: HttpClient;
   private getConfig: () => BridgeConfig;
@@ -119,8 +125,7 @@ export class BridgeClient {
       headers: this.authHeaders(),
       timeoutMs: 2500,
     });
-    if (res.status === 404) return null;
-    if (res.status !== 200) throw new Error(`Worker returned HTTP ${res.status}`);
+    if (res.status !== 200) throw new WorkerQueueHttpError(res.status);
     return res.json<WorkerQueueResponse>();
   }
 

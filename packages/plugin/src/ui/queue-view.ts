@@ -9,6 +9,7 @@ export interface QueueSnapshot {
   syncing: boolean;
   warning?: string;
   captures: CaptureActivity[];
+  localCaptures: CaptureActivity[];
 }
 
 const STATE_LABEL: Record<CaptureActivity["state"], string> = {
@@ -79,7 +80,7 @@ export class CaptureQueue {
   }
 
   private render(snapshot: QueueSnapshot): void {
-    const { syncing, warning, captures } = snapshot;
+    const { syncing, warning, captures, localCaptures } = snapshot;
     const { element } = this;
     element.empty();
     const active = captures.filter(({ state }) => state === "queued" || state === "processing");
@@ -88,18 +89,19 @@ export class CaptureQueue {
 
     if (syncing) element.createDiv({ text: "Syncing with Google Drive…", cls: "obs-companion-queue-status" });
     if (warning) element.createDiv({ text: warning, cls: "obs-companion-queue-status" });
-    if (!captures.length) {
+    if (!captures.length && !localCaptures.length) {
       const empty = element.createDiv({ cls: "obs-companion-queue-empty" });
       setIcon(empty.createSpan({ cls: "obs-companion-empty-icon" }), "inbox");
-      empty.createEl("strong", { text: warning ? "No local captures" : "No captures in the queue" });
+      empty.createEl("strong", { text: warning || !snapshot.agentAvailable ? "No local captures" : "No captures in the queue" });
       if (!syncing) empty.createEl("p", { text: "Send a capture to follow its progress here." });
       return;
     }
     this.renderGroup("Active", active);
+    this.renderGroup("Local inbox", localCaptures, "Awaiting confirmation");
     this.renderGroup("Recent activity", recent);
   }
 
-  private renderGroup(label: string, captures: CaptureActivity[]): void {
+  private renderGroup(label: string, captures: CaptureActivity[], stateLabel?: string): void {
     if (!captures.length) return;
     this.element.createEl("h4", { text: label, cls: "obs-companion-queue-group" });
     const list = this.element.createEl("ul", { cls: "obs-companion-queue-list" });
@@ -108,7 +110,7 @@ export class CaptureQueue {
       const heading = row.createDiv({ cls: "obs-companion-queue-heading" });
       heading.createEl("strong", { text: capture.title });
       heading.createSpan({
-        text: isLongRunning(capture) ? "Still processing" : STATE_LABEL[capture.state],
+        text: stateLabel ?? (isLongRunning(capture) ? "Still processing" : STATE_LABEL[capture.state]),
         cls: `obs-companion-state obs-companion-state-${capture.state}`,
       });
       const timestamp = capture.state === "processing" && capture.startedAt

@@ -7,7 +7,7 @@ import type {
   InboxItem,
   MergeRequest,
 } from "../types.ts";
-import { CONFLICTS_DIR, INBOX_DIR } from "../types.ts";
+import { CAPTURE_RECEIPTS_DIR, CONFLICTS_DIR, INBOX_DIR } from "../types.ts";
 import { base64ToBytes, generateId, sha256Text } from "../utils/hash.ts";
 import { joinVaultPath, normalizeVaultPath } from "../utils/path.ts";
 
@@ -103,11 +103,15 @@ export class InboxQueue {
     return { item, jsonPath };
   }
 
-  /** List all pending inbox capture items sorted oldest-first. */
-  async listPendingCaptures(): Promise<Array<{ path: string; item: InboxItem }>> {
+  private receiptPath(id: string): string {
+    return joinVaultPath(CAPTURE_RECEIPTS_DIR, `${sha256Text(id)}.txt`);
+  }
+
+  /** List inbox items, including any leftover copies of completed captures. */
+  async listCaptures(): Promise<Array<{ path: string; item: InboxItem; completed: boolean }>> {
     const files = await this.fs.listFiles(INBOX_DIR);
     const prefix = `${INBOX_DIR}/`;
-    const items: Array<{ path: string; item: InboxItem }> = [];
+    const items: Array<{ path: string; item: InboxItem; completed: boolean }> = [];
 
     for (const file of files) {
       const norm = normalizeVaultPath(file.path);
@@ -115,8 +119,11 @@ export class InboxQueue {
       try {
         const raw = await this.fs.readText(norm);
         const parsed = JSON.parse(raw) as InboxItem;
-        if (parsed && (parsed.version === 1 || parsed.version === 2) && parsed.id) {
-          items.push({ path: norm, item: parsed });
+        if (parsed && (parsed.version === 1 || parsed.version === 2) &&
+            typeof parsed.id === "string" && parsed.id && typeof parsed.createdAt === "string") {
+          const receipt = this.receiptPath(parsed.id);
+          const completed = (await this.fs.exists(receipt)) && (await this.fs.readText(receipt)) === parsed.id;
+          items.push({ path: norm, item: parsed, completed });
         }
       } catch {
         // Ignore malformed/partially synced JSON until next cycle
@@ -127,16 +134,27 @@ export class InboxQueue {
     return items;
   }
 
-  /** Remove processed inbox JSON and its associated audio blob (if any). */
+  /** List all pending inbox capture items sorted oldest-first. */
+  async listPendingCaptures(): Promise<Array<{ path: string; item: InboxItem }>> {
+    return (await this.listCaptures()).filter(({ completed }) => !completed).map(({ path, item }) => ({ path, item }));
+  }
+
+  async completeCapture(jsonPath: string, item: InboxItem): Promise<void> {
+    // Drive and the Android folder bridge can copy this receipt independently of inbox deletions.
+    await this.fs.ensureDir(CAPTURE_RECEIPTS_DIR);
+    await this.fs.writeText(this.receiptPath(item.id), item.id);
+    await this.removeCapture(jsonPath, item);
+  }
+
+  /** Remove inbox JSON and its associated payload. */
   async removeCapture(jsonPath: string, item: InboxItem): Promise<void> {
-    if (await this.fs.exists(jsonPath)) {
-      await this.fs.deleteFile(jsonPath);
-    }
-    if (item.audioVaultPath && (await this.fs.exists(item.audioVaultPath))) {
-      await this.fs.deleteFile(item.audioVaultPath);
+    const audioPath = `${INBOX_DIR}/${item.id}.${mimeToExt(item.audioMimeType ?? "audio/webm")}`;
+    if (item.audioVaultPath === audioPath && (await this.fs.exists(audioPath))) {
+      await this.fs.deleteFile(audioPath);
     }
     const filePath = joinVaultPath(INBOX_DIR, `${sha256Text(item.id)}.source`);
     if (item.file?.vaultPath === filePath) await this.fs.deleteFile(filePath);
+    if (await this.fs.exists(jsonPath)) await this.fs.deleteFile(jsonPath);
   }
 
   /** Save a deferred conflict package for PC worker AI-merge when local worker is unavailable. */

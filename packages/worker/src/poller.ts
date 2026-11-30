@@ -420,16 +420,21 @@ export class WorkerRuntime {
       }
 
       // 3. Process queued raw captures from `.obs-companion/inbox/`
-      const pendingInbox = await this.inbox.listPendingCaptures();
+      const pendingInbox = await this.inbox.listCaptures();
       const seenCaptures = new Set<string>();
-      for (const { path: jsonPath, item } of pendingInbox) {
+      for (const { path: jsonPath, item, completed } of pendingInbox) {
         try {
+          if (completed) {
+            await this.inbox.removeCapture(jsonPath, item);
+            mutatedVault = true;
+            continue;
+          }
           if (seenCaptures.has(item.id)) continue;
           seenCaptures.add(item.id);
           const key = `capture:${item.id}`;
           const last = await this.attempts.read<CaptureActivity>(key);
           if (last?.state === "done" || last?.state === "needs_clarification") {
-            await this.inbox.removeCapture(jsonPath, item);
+            await this.inbox.completeCapture(jsonPath, item);
             mutatedVault = true;
             continue;
           }
@@ -460,7 +465,7 @@ export class WorkerRuntime {
 
           if (outcome.status === "done") {
             await this.attempts.finish(key, this.captureActivity.get(item.id)!);
-            await this.inbox.removeCapture(jsonPath, item);
+            await this.inbox.completeCapture(jsonPath, item);
             result.processedInbox.push(item.id);
             mutatedVault = true;
             this.log(`Inbox capture ${item.id} done: ${outcome.summary}`);
@@ -480,7 +485,7 @@ export class WorkerRuntime {
             const link = original && await this.vaultFs.exists(original) ? `\n${originalSourceLink(original)}\n` : "";
             await this.vaultFs.writeText(review.path, review.content + link);
             await this.attempts.finish(key, this.captureActivity.get(item.id)!);
-            await this.inbox.removeCapture(jsonPath, item);
+            await this.inbox.completeCapture(jsonPath, item);
             result.reviewNotesCreated.push(review.path);
             mutatedVault = true;
           } else {

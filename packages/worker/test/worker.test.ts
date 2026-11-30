@@ -8,7 +8,9 @@ import {
   InboxQueue,
   COMMENTARY_DIR,
   NEEDS_REVIEW_DIR,
+  SyncEngine,
   bytesToBase64,
+  describeCapture,
   normalizeVaultPath,
   retainedSourcePath,
 } from "@obs-companion/core";
@@ -24,6 +26,7 @@ import { AntigravityAdapter } from "../src/agents/antigravity.ts";
 import { extractAgentJson } from "../src/agents/base.ts";
 import { ClaudeAdapter } from "../src/agents/claude.ts";
 import { CodexAdapter } from "../src/agents/codex.ts";
+import { AgentAttempts } from "../src/agent-attempts.ts";
 import { AgentRegistry } from "../src/agents/registry.ts";
 import { createDefaultConfig } from "../src/config.ts";
 import { NodeVaultFS } from "../src/node-adapters.ts";
@@ -439,6 +442,64 @@ describe("@obs-companion/worker HTTP bridge & poller", () => {
     assert.equal(cycle2.reviewNotesCreated.length, 1);
     assert.ok(cycle2.reviewNotesCreated[0].startsWith(`${NEEDS_REVIEW_DIR}/`));
   });
+});
+
+it("reconciles old Android inbox copies using completion receipts shared through Drive", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "obs-companion-capture-receipts-"));
+  try {
+    const workerPath = path.join(root, "worker");
+    const phoneFs = new NodeVaultFS(path.join(root, "phone"));
+    const phoneInbox = new InboxQueue(phoneFs);
+    const config = createDefaultConfig({ vaultPath: workerPath });
+    const adapter = new MockAgentAdapter("antigravity", true);
+    let agentRuns = 0;
+    adapter.beforeSecretary = async () => { agentRuns++; };
+    const registry = new AgentRegistry(config, { antigravity: adapter });
+    const storage = new MemoryStorage();
+    const runtime = new WorkerRuntime({ config, registry, storage, log: () => {} });
+    const phoneSync = new SyncEngine({ fs: phoneFs, storage, deviceId: "android" });
+    const audio = new Uint8Array([1, 2, 3]);
+    const { item, jsonPath } = await phoneInbox.enqueueCapture({
+      deviceId: "android", source: "voice", audioBytes: audio, retainAudio: true, deferCommentary: false,
+    });
+    const raw = await phoneFs.readText(jsonPath);
+    const legacy = await runtime.inbox.enqueueCapture({ deviceId: "android", source: "text", text: "Filed earlier" });
+    const attempts = new AgentAttempts(runtime.vaultFs);
+    await attempts.begin(`capture:${legacy.item.id}`, false);
+    await attempts.finish(`capture:${legacy.item.id}`, { ...describeCapture(legacy.item), state: "done" });
+
+    await phoneSync.sync();
+    const first = await runtime.runPollCycle();
+    assert.deepEqual(first.errors, []);
+    assert.deepEqual(first.processedInbox, [item.id]);
+
+    // Simulate a device retaining or restoring the original files after Drive sync.
+    assert.deepEqual((await phoneSync.sync()).errors, []);
+    await phoneFs.writeText(jsonPath, raw);
+    await phoneFs.writeBinary(item.audioVaultPath!, audio);
+    await phoneFs.writeText(legacy.jsonPath, JSON.stringify(legacy.item));
+    assert.deepEqual(await phoneInbox.listPendingCaptures(), []);
+
+    const freshConfig = createDefaultConfig({ vaultPath: path.join(root, "fresh-worker") });
+    const freshRegistry = new AgentRegistry(freshConfig, { antigravity: adapter });
+    const restarted = new WorkerRuntime({ config: freshConfig, registry: freshRegistry, storage, log: () => {} });
+    await restarted.vaultFs.writeText(jsonPath, raw);
+    await restarted.vaultFs.writeBinary(item.audioVaultPath!, audio);
+    await restarted.vaultFs.writeText(legacy.jsonPath, JSON.stringify(legacy.item));
+    const second = await restarted.runPollCycle();
+    assert.deepEqual(second.errors, []);
+    assert.deepEqual(second.processedInbox, []);
+    assert.equal(agentRuns, 1);
+    assert.equal(await restarted.vaultFs.exists(jsonPath), false);
+    assert.equal(await restarted.vaultFs.exists(legacy.jsonPath), false);
+    assert.equal(await restarted.vaultFs.exists(item.audioVaultPath!), false);
+    assert.deepEqual(
+      await restarted.vaultFs.readBinary(retainedSourcePath(item.id, `${item.id}.webm`)),
+      audio,
+    );
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });
 
 it("retains one offline original and reviews a drained batch in a single agent run", async () => {
