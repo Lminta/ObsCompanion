@@ -25,6 +25,26 @@ export class NodeVaultFS implements VaultFS {
     return full;
   }
 
+  async resolveSafePath(vaultPath: string): Promise<string> {
+    const full = this.resolvePath(vaultPath);
+    const root = await fs.realpath(this.vaultRoot);
+    let ancestor = full;
+    while (true) {
+      try {
+        const resolved = await fs.realpath(ancestor);
+        if (resolved !== path.resolve(root, path.relative(this.vaultRoot, ancestor))) {
+          throw new Error(`Vault path uses a symbolic link: ${vaultPath}`);
+        }
+        return full;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT" || ancestor === this.vaultRoot) throw err;
+        // A broken symlink also reports ENOENT on realpath.
+        if (await fs.lstat(ancestor).then(() => true, () => false)) throw err;
+        ancestor = path.dirname(ancestor);
+      }
+    }
+  }
+
   async listFiles(vaultDir = ""): Promise<VaultFileStat[]> {
     const out: VaultFileStat[] = [];
     const walk = async (dir: string, prefix: string): Promise<void> => {

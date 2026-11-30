@@ -39,8 +39,7 @@ export class ClaudeAdapter implements AgentAdapter {
         ctx.prompt,
         "--output-format",
         "json",
-        "--allowedTools",
-        "Read,Glob,Grep,Edit,Write",
+        ...(ctx.readOnly ? ["--tools", ""] : ["--allowedTools", "Read,Glob,Grep,Edit,Write"]),
         ...effortArgs,
       ],
       {

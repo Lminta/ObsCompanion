@@ -15,10 +15,13 @@ import {
   dirnameVaultPath,
   formatNeedsReviewNote,
   generateId,
+  retainedSourcePath,
 } from "@obs-companion/core";
 import type { AgentRegistry } from "./agents/registry.ts";
+import { originalSourceLink } from "./capture-notes.ts";
 import type { WorkerConfig } from "./config.ts";
 import { saveWorkerConfig } from "./config.ts";
+import { DeferredCommentary } from "./deferred-commentary.ts";
 import { NodeHttpClient, NodeVaultFS } from "./node-adapters.ts";
 import {
   OmalauncherFolderBridge,
@@ -48,6 +51,8 @@ export class WorkerRuntime {
   private timer?: NodeJS.Timeout;
   private syncing = false;
   private readonly captureActivity = new Map<string, CaptureActivity>();
+  private readonly commentary: DeferredCommentary;
+  private commentaryInFlight = false;
 
   constructor(params: {
     config: WorkerConfig;
@@ -61,6 +66,7 @@ export class WorkerRuntime {
     this.registry = params.registry;
     this.vaultFs = new NodeVaultFS(params.config.vaultPath);
     this.inbox = new InboxQueue(this.vaultFs);
+    this.commentary = new DeferredCommentary(this.vaultFs, this.registry);
     this.log = params.log ?? ((msg) => console.log(`[obs-worker] ${msg}`));
 
     const storage =
@@ -119,20 +125,22 @@ export class WorkerRuntime {
         describeCapture(item, item.preferredAgent ?? this.config.activeAgent),
       ]),
     );
+    for (const { capture } of await this.commentary.pending().catch(() => [])) captures.set(capture.id, capture);
     for (const [id, activity] of this.captureActivity) captures.set(id, activity);
     return { captures: [...captures.values()], syncing: this.syncing };
   }
 
-  runDirectCapture(request: CaptureRequest): Promise<AgentOutcome> {
+  runDirectCapture(request: CaptureRequest, uploadMs?: number): Promise<AgentOutcome> {
+    const receivedAt = Date.now();
     this.rememberCapture(describeCapture(request, request.agent ?? this.config.activeAgent));
     return this.withLock(async () => {
-      const outcome = await this.processCapture(request);
+      const outcome = await this.processCapture(request, receivedAt, uploadMs);
       if (outcome.status === "done") {
         await this.omalauncherBridge?.pushToAndroid().catch(() => {});
         await this.syncVault().catch((err) => this.log(`Post-capture sync error: ${err}`));
       }
       return outcome;
-    });
+    }).finally(() => this.scheduleCommentary());
   }
 
   private rememberCapture(activity: CaptureActivity): void {
@@ -149,22 +157,36 @@ export class WorkerRuntime {
     }
   }
 
-  private async processCapture(request: CaptureRequest): Promise<AgentOutcome> {
-    const capture = {
+  private async processCapture(request: CaptureRequest, queuedAt = Date.parse(request.createdAt), uploadMs?: number): Promise<AgentOutcome> {
+    const started = Date.now();
+    const capture: CaptureActivity = {
       ...describeCapture(request, request.agent ?? this.config.activeAgent),
-      startedAt: new Date().toISOString(),
+      startedAt: new Date(started).toISOString(),
+      timings: { queueMs: Number.isFinite(queuedAt) ? Math.max(0, started - queuedAt) : undefined, uploadMs },
     };
     this.rememberCapture({ ...capture, state: "processing" });
     let outcome: AgentOutcome;
     try {
-      outcome = await this.registry.processCapture(request);
+      outcome = await this.registry.processCapture(request, (agentMs) => {
+        capture.timings = { ...capture.timings, agentMs };
+      });
     } catch (err) {
       outcome = { status: "error", message: err instanceof Error ? err.message : String(err) };
     }
     switch (outcome.status) {
-      case "done":
-        this.rememberCapture({ ...capture, state: "done", detail: outcome.summary });
+      case "done": {
+        const complete: CaptureActivity = { ...capture, state: "done", detail: outcome.summary };
+        if (request.deferCommentary) {
+          try {
+            complete.commentary = await this.commentary.enqueue(complete, outcome) ? "queued" : "omitted";
+          } catch (err) {
+            complete.commentary = "error";
+            this.log(`Could not queue commentary for ${request.id}: ${err}`);
+          }
+        }
+        this.rememberCapture(complete);
         break;
+      }
       case "needs_clarification":
         this.rememberCapture({ ...capture, state: outcome.status, detail: outcome.question });
         break;
@@ -175,6 +197,51 @@ export class WorkerRuntime {
         break;
     }
     return outcome;
+  }
+
+  private scheduleCommentary(): void {
+    if (this.commentaryInFlight) return;
+    this.commentaryInFlight = true;
+    void this.runIdleCommentary().then((processed) => {
+      this.commentaryInFlight = false;
+      if (processed) this.scheduleCommentary();
+    }, (err) => {
+      this.commentaryInFlight = false;
+      this.log(`Commentary queue error: ${err}`);
+    });
+  }
+
+  private async runIdleCommentary(): Promise<boolean> {
+    const job = await this.withLock(async () => {
+      const [job] = await this.commentary.pending();
+      if (!job) return;
+      const inbox = await this.inbox.listPendingCaptures();
+      if ([...this.captureActivity.values()].some(({ state }) => state === "queued" || state === "processing")) return;
+      if (inbox.some(({ item }) => !this.captureActivity.has(item.id))) return;
+      this.rememberCapture({ ...job.capture, commentary: "processing" });
+      return job;
+    });
+    if (!job) return false;
+
+    let status: CaptureActivity["commentary"] = "error";
+    try {
+      // The agent works in a disposable directory so new captures can proceed while it drafts.
+      const draft = await this.commentary.generate(job);
+      await this.withLock(async () => {
+        const added = await this.commentary.apply(job, draft);
+        status = added ? "done" : "omitted";
+        if (added) {
+          await this.omalauncherBridge?.pushToAndroid().catch((err) => this.log(`Commentary Android sync error: ${err}`));
+          await this.syncVault().catch((err) => this.log(`Commentary Drive sync error: ${err}`));
+        }
+      });
+    } catch (err) {
+      this.log(`Commentary failed for ${job.capture.id}: ${err}`);
+    } finally {
+      this.rememberCapture({ ...job.capture, commentary: status });
+      await this.commentary.remove(job);
+    }
+    return true;
   }
 
   private async syncVault(): Promise<SyncReport | undefined> {
@@ -304,6 +371,8 @@ export class WorkerRuntime {
       const pendingInbox = await this.inbox.listPendingCaptures();
       for (const { path: jsonPath, item } of pendingInbox) {
         try {
+          const attachment = item.file?.vaultPath ?? item.audioVaultPath;
+          if (attachment && !(await this.vaultFs.exists(attachment))) continue;
           this.log(`Processing inbox capture ${item.id} (${item.source} from ${item.deviceId})`);
           const outcome = await this.processCapture({
             id: item.id,
@@ -317,6 +386,9 @@ export class WorkerRuntime {
                   vaultPath: item.audioVaultPath,
                 }
               : undefined,
+            file: item.file,
+            retainAudio: item.retainAudio,
+            deferCommentary: item.deferCommentary,
             agent: item.preferredAgent,
             translateToEnglish: item.translateToEnglish ?? this.config.translateToEnglish,
             deviceId: item.deviceId,
@@ -338,7 +410,10 @@ export class WorkerRuntime {
               source: item.source,
             });
             await this.vaultFs.ensureDir(dirnameVaultPath(review.path));
-            await this.vaultFs.writeText(review.path, review.content);
+            const originalName = item.file?.fileName ?? (item.retainAudio && item.audioVaultPath ? basenameVaultPath(item.audioVaultPath) : undefined);
+            const original = originalName && retainedSourcePath(item.id, originalName);
+            const link = original && await this.vaultFs.exists(original) ? `\n${originalSourceLink(original)}\n` : "";
+            await this.vaultFs.writeText(review.path, review.content + link);
             await this.inbox.removeCapture(jsonPath, item);
             result.reviewNotesCreated.push(review.path);
             mutatedVault = true;
@@ -375,7 +450,7 @@ export class WorkerRuntime {
       }
 
       return result;
-    });
+    }).finally(() => this.scheduleCommentary());
   }
 
   startPolling(): void {

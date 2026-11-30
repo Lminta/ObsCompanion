@@ -5,6 +5,7 @@ export * from "./formatting/note-format.ts";
 export * from "./prompts/secretary.ts";
 export * from "./prompts/merge.ts";
 export * from "./inbox/queue.ts";
+export * from "./inbox/source-file.ts";
 export * from "./sync/interfaces.ts";
 export * from "./sync/gdrive.ts";
 export * from "./sync/engine.ts";

@@ -14,15 +14,18 @@ export class CodexAdapter implements AgentAdapter {
   readonly displayName = "OpenAI Codex CLI";
   readonly capabilities: AgentCapabilities = {
     audio: false,
+    image: true,
     vaultTools: true,
   };
 
   private readonly binary: string;
   private readonly captureEffort: CaptureEffort;
+  private readonly fastMode: boolean;
 
-  constructor(binary = "codex", captureEffort: CaptureEffort = "low") {
+  constructor(binary = "codex", captureEffort: CaptureEffort = "low", fastMode = false) {
     this.binary = binary;
     this.captureEffort = captureEffort;
+    this.fastMode = fastMode;
   }
 
   async isAvailable(): Promise<{ available: boolean; reason?: string }> {
@@ -38,13 +41,15 @@ export class CodexAdapter implements AgentAdapter {
       [
         "exec",
         "--sandbox",
-        "workspace-write",
+        ctx.readOnly ? "read-only" : "workspace-write",
         "-c",
         'approval_policy="never"',
         ...effortArgs,
+        ...(this.fastMode && !ctx.readOnly ? ["-c", 'service_tier="fast"'] : []),
         "--skip-git-repo-check",
         "-C",
         ctx.vaultPath,
+        ...(ctx.imageFilePath ? ["--image", ctx.imageFilePath, "--"] : []),
         "-",
       ],
       {

@@ -1,4 +1,4 @@
-import { NEEDS_REVIEW_DIR } from "../types.ts";
+import { NEEDS_REVIEW_DIR, type CaptureSource } from "../types.ts";
 import { joinVaultPath } from "../utils/path.ts";
 
 /**
@@ -7,11 +7,11 @@ import { joinVaultPath } from "../utils/path.ts";
  */
 export function formatRawCallout(
   rawText: string,
-  options?: { title?: string; timestamp?: string; source?: "text" | "voice" },
+  options?: { title?: string; timestamp?: string; source?: CaptureSource },
 ): string {
   const title = options?.title ?? "Raw input";
   const metaSuffix = options?.timestamp
-    ? ` (${options.source === "voice" ? "voice" : "text"}, ${options.timestamp})`
+    ? ` (${options.source ?? "text"}, ${options.timestamp})`
     : "";
   const lines = rawText.replace(/\r\n/g, "\n").trim().split("\n");
   const quoted = lines.map((line) => (line.length > 0 ? `> ${line}` : ">")).join("\n");
@@ -29,7 +29,7 @@ export function formatNeedsReviewNote(params: {
   options?: string[];
   context?: string;
   rawText?: string;
-  source?: "text" | "voice";
+  source?: CaptureSource;
   relatedFilePath?: string;
 }): { path: string; content: string } {
   const safeStamp = params.createdAt.replace(/[:.]/g, "-").slice(0, 19);

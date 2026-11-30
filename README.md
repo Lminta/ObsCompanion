@@ -20,7 +20,9 @@ Dump raw ideas, plans, tasks, or voice memos — and let a real AI agent organiz
 - **Raw + Structured, Always Together**: Preserves your exact original input (or verbatim voice transcript) in a collapsed Obsidian callout (`> [!raw]- Raw input`) while writing a clean, structured note above it.
 - **Vault-Aware Organization**: Because it delegates to real filesystem-capable agents (`agy`, `claude`, `codex`) instead of stateless LLM API calls, the agent inspects your folders, reuses existing tags, links related notes via `[[wikilinks]]`, and appends to existing notes when appropriate.
 - **Autopilot First**: Runs unattended by default and only prompts for clarification (`needs_clarification`) in extreme edge cases where intent or a merge conflict is genuinely ambiguous.
-- **Native Voice Without Separate STT**: Voice recording appears automatically when the selected agent natively supports audio input (currently **Google Antigravity**) and hides automatically for text-only headless agents (**Claude Code**, **Codex**).
+- **Capture and queue**. Use one window to submit text, record a voice memo, or attach a file and follow it through processing. The queue shows upload, wait, and agent times when available.
+- **Original sources**. Generated notes can share a link to one original recording or upload. **Manage source attachments** shows storage use and previews which links a cleanup would affect before moving files to vault trash.
+- **Context export**. Use **Export context for an agent** from an open note. Include the full note or selected excerpt, pick related notes by wikilink, tag, or folder, and preview, copy, or save the Markdown bundle. A local worker can also generate a summary.
 - **Google Drive 3-Way Sync + AI Conflict Merge**: Syncs your vault directly with Google Drive (no external backend required). When two devices diverge on a Markdown note, both versions are backed up first and the AI agent performs a lossless 3-way merge (`Base` + `Local` + `Remote`).
 - **Zero-Network Hassle on Linux & Android**:
   - Runs the local worker on `localhost` both on **Linux PC** and on **Android tablets** via [Omalauncher](https://github.com/SimonSchubert/omalauncher) (rootless Arch Linux proot).
@@ -33,7 +35,7 @@ Dump raw ideas, plans, tasks, or voice memos — and let a real AI agent organiz
 ```mermaid
 flowchart LR
     subgraph Device["Obsidian Plugin (Linux / Android)"]
-        UI["Capture Modal\n(Text + Mic*)"]
+        UI["Capture and Queue\n(Text, Voice, Files)"]
         SYNC["3-Way SyncEngine\n(Google Drive)"]
         BRIDGE["Local Bridge Client\n(127.0.0.1:27182)"]
     end
@@ -56,11 +58,15 @@ flowchart LR
 
 ### Supported Agents
 
-| Agent | CLI | Vault Tools | Native Headless Audio | Notes |
-|---|---|:---:|:---:|---|
-| **Google Antigravity** | `agy` | Yes | Yes | Multimodal audio + text directly in headless mode |
-| **Claude Code** | `claude` | Yes | No | Text capture & 3-way AI merge (mic hidden in UI) |
-| **OpenAI Codex** | `codex` | Yes | No | Text capture & 3-way AI merge (mic hidden in UI) |
+| Agent | CLI | Capture input |
+|---|---|---|
+| **Google Antigravity** | `agy` | Text, voice recordings, audio, images, MP4 video |
+| **Claude Code** | `claude` | Text |
+| **OpenAI Codex** | `codex` | Text, images |
+
+All backends accept plain-text uploads such as Markdown and TXT (up to 64 KB). The media limit is 30 MB. Captured originals are stored under `ObsCompanion Sources/` and sync alongside other vault files.
+
+In the plugin settings, **Add agent commentary after captures** controls whether the worker can add a collapsed callout once the capture queue is idle. For Codex, set `"codexCaptureFastMode": true` in the worker configuration and restart it to opt into the fast service tier for capture runs.
 
 ---
 

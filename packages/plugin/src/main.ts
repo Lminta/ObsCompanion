@@ -1,4 +1,4 @@
-import { Notice, Plugin, TFile } from "obsidian";
+import { MarkdownView, Notice, Plugin, TFile } from "obsidian";
 import type { CaptureActivity, CaptureRequest, MergeRequest, SyncReport } from "@obs-companion/core";
 import {
   GoogleDriveProvider,
@@ -8,9 +8,12 @@ import {
   buildGoogleAuthUrl,
   bytesToBase64,
   createPkcePair,
+  decodeSourceDocument,
   describeCapture,
   exchangeGoogleAuthCode,
   generateId,
+  sourceFileError,
+  sourceFileKind,
 } from "@obs-companion/core";
 import { ObsidianVaultFS } from "./adapters/obsidian-fs.ts";
 import { ObsidianHttpClient, ObsidianHttpTimeoutError } from "./adapters/obsidian-http.ts";
@@ -20,9 +23,11 @@ import {
   type ObsCompanionSettings,
   createDefaultSettings,
 } from "./settings.ts";
-import { CaptureModal, type CaptureSubmitPayload } from "./ui/capture-modal.ts";
+import { CaptureModal, type CapturePanel, type CaptureSubmitPayload } from "./ui/capture-modal.ts";
 import { ClarifyModal } from "./ui/clarify-modal.ts";
-import { QUEUE_VIEW, QueueView } from "./ui/queue-view.ts";
+import { ContextExportModal } from "./ui/context-export-modal.ts";
+import { LEGACY_QUEUE_VIEW, type QueueSnapshot } from "./ui/queue-view.ts";
+import { SourceStorageModal } from "./ui/source-storage-modal.ts";
 
 const DEFAULT_SECRETARY_RULES = `# AI Secretary Rules (ObsCompanion)
 
@@ -59,6 +64,7 @@ export default class ObsCompanionPlugin extends Plugin {
   private syncInFlight = false;
   private pkceSession: PendingPkceSession | null = null;
   private readonly submittedCaptures = new Map<string, CaptureActivity>();
+  private captureModal?: CaptureModal;
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -73,19 +79,18 @@ export default class ObsCompanionPlugin extends Plugin {
     }));
 
     this.addSettingTab(new ObsCompanionSettingTab(this.app, this));
-    this.registerView(QUEUE_VIEW, (leaf) => new QueueView(leaf, this));
+    this.app.workspace.onLayoutReady(() => {
+      this.app.workspace.detachLeavesOfType(LEGACY_QUEUE_VIEW);
+    });
 
     // Ribbon button for 1-tap capture on Linux & Android
-    this.addRibbonIcon("sparkles", "ObsCompanion: New AI Secretary Capture", () => {
+    this.addRibbonIcon("sparkles", "Open ObsCompanion", () => {
       void this.openCaptureModal();
-    });
-    this.addRibbonIcon("list-checks", "ObsCompanion: Processing queue", () => {
-      void this.openQueue();
     });
     this.addCommand({
       id: "open-processing-queue",
       name: "Open processing queue",
-      callback: () => void this.openQueue(),
+      callback: () => void this.openCaptureModal("queue"),
     });
 
     this.addCommand({
@@ -93,6 +98,29 @@ export default class ObsCompanionPlugin extends Plugin {
       name: "New AI Secretary Capture",
       callback: () => {
         void this.openCaptureModal();
+      },
+    });
+
+    this.addCommand({
+      id: "source-attachments",
+      name: "Manage source attachments",
+      callback: () => new SourceStorageModal(this.app, this.vaultFs).open(),
+    });
+
+    this.addCommand({
+      id: "export-context",
+      name: "Export context for an agent",
+      checkCallback: (checking) => {
+        const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+        if (!view?.file) return false;
+        if (!checking) {
+          const selection = view.getMode() === "source" ? view.editor.getSelection() : "";
+          new ContextExportModal(this.app, view.file, selection, async (content) => {
+            if (!(await this.bridge.checkHealth())) throw new Error("Connect the local worker to generate a summary.");
+            return this.bridge.summarize(content);
+          }).open();
+        }
+        return true;
       },
     });
 
@@ -143,6 +171,7 @@ export default class ObsCompanionPlugin extends Plugin {
   }
 
   onunload(): void {
+    this.captureModal?.close();
     this.stopSyncScheduler();
   }
 
@@ -274,33 +303,29 @@ export default class ObsCompanionPlugin extends Plugin {
     }
   }
 
-  async openCaptureModal(): Promise<void> {
-    const health = await this.bridge.checkHealth(2500);
-    const workerOnline = Boolean(health);
-    const audioSupported = this.bridge.isAudioSupported(this.settings.activeAgent);
-
-    new CaptureModal(this.app, {
-      activeAgent: this.settings.activeAgent,
-      workerOnline,
-      agentAvailable: health?.agents.find((agent) => agent.id === this.settings.activeAgent)?.available,
-      audioSupported,
-      onSubmit: async (payload) => {
-        await this.handleCaptureSubmit(payload, workerOnline);
-      },
-    }).open();
-  }
-
-  async openQueue(): Promise<void> {
-    const { workspace } = this.app;
-    let leaf = workspace.getLeavesOfType(QUEUE_VIEW)[0];
-    if (!leaf) {
-      leaf = workspace.getLeaf("tab");
-      await leaf.setViewState({ type: QUEUE_VIEW, active: true });
+  async openCaptureModal(panel: CapturePanel = "capture"): Promise<void> {
+    await this.bridge.checkHealth(2500);
+    if (this.captureModal) {
+      this.captureModal.selectPanel(panel);
+      return;
     }
-    await workspace.revealLeaf(leaf);
+    const capabilities = this.bridge.getCaptureCapabilities(this.settings.activeAgent);
+
+    this.captureModal = new CaptureModal(this.app, {
+      panel,
+      capabilities,
+      loadQueue: () => this.getQueueSnapshot(),
+      onSubmit: async (payload) => {
+        const health = await this.bridge.checkHealth();
+        if (payload.file && health && !health.fileCapture) throw new Error("Update the local worker to capture files.");
+        await this.handleCaptureSubmit(payload, Boolean(health));
+      },
+      onClosed: () => { this.captureModal = undefined; },
+    });
+    this.captureModal.open();
   }
 
-  async getQueueSnapshot() {
+  async getQueueSnapshot(): Promise<QueueSnapshot> {
     const [health, queue, pending] = await Promise.all([
       this.bridge.checkHealth(2500),
       this.bridge.getQueue().catch(() => null),
@@ -325,13 +350,15 @@ export default class ObsCompanionPlugin extends Plugin {
         agentStatus = `${name} · Unavailable`;
       } else if (queue) {
         const hasWork = queue.captures.some(({ state }) => state === "processing" || state === "queued");
-        agentStatus = `${name} · ${hasWork || queue.syncing ? "Worker busy" : "Ready"}`;
+        const commenting = queue.captures.some(({ commentary }) => commentary === "processing");
+        agentStatus = `${name} · ${hasWork || queue.syncing ? "Worker busy" : commenting ? "Writing commentary" : "Ready"}`;
       } else {
         agentStatus = `${name} · Online`;
       }
     }
     return {
       agentStatus,
+      agentAvailable: Boolean(selected?.available),
       syncing: Boolean(queue?.syncing || this.syncInFlight),
       warning: health && !queue ? "Worker queue status is unavailable. Showing captures from this device." : undefined,
       captures: [...captures.values()].sort((a, b) => {
@@ -361,6 +388,17 @@ export default class ObsCompanionPlugin extends Plugin {
     previousId?: string,
   ): Promise<void> {
     const id = previousId ?? generateId("cap");
+    const capabilities = this.bridge.getCaptureCapabilities(this.settings.activeAgent);
+    if (payload.file) {
+      const kind = sourceFileKind(payload.file.fileName, payload.file.mimeType);
+      const error = sourceFileError(kind, payload.file.bytes.byteLength, capabilities);
+      if (error) throw new Error(error);
+      if (kind === "text") decodeSourceDocument(payload.file.bytes);
+    }
+    if (payload.audioBytes) {
+      const error = sourceFileError("audio", payload.audioBytes.byteLength, capabilities);
+      if (error) throw new Error(error);
+    }
 
     if (workerOnline) {
       const req: CaptureRequest = {
@@ -371,11 +409,18 @@ export default class ObsCompanionPlugin extends Plugin {
         audio:
           payload.audioBytes && payload.audioBytes.byteLength > 0
             ? {
-                fileName: `${id}.${payload.audioMimeType?.includes("ogg") ? "ogg" : payload.audioMimeType?.includes("mp4") ? "m4a" : "webm"}`,
+                fileName: `Voice recording.${payload.audioMimeType?.includes("ogg") ? "ogg" : payload.audioMimeType?.includes("mp4") ? "m4a" : "webm"}`,
                 mimeType: payload.audioMimeType ?? "audio/webm",
                 base64: bytesToBase64(payload.audioBytes),
               }
             : undefined,
+        file: payload.file && {
+          fileName: payload.file.fileName,
+          mimeType: payload.file.mimeType,
+          base64: bytesToBase64(payload.file.bytes),
+        },
+        retainAudio: Boolean(payload.audioBytes),
+        deferCommentary: this.settings.deferCommentary,
         agent: this.settings.activeAgent,
         clarificationAnswer,
         translateToEnglish: this.settings.translateToEnglish,
@@ -402,7 +447,9 @@ export default class ObsCompanionPlugin extends Plugin {
             options: outcome.options,
             context: outcome.context,
             onSubmit: (answer) => {
-              void this.handleCaptureSubmit(payload, true, answer, id);
+              void this.handleCaptureSubmit(payload, true, answer, id).catch((err) => {
+                new Notice(`Could not continue capture: ${err instanceof Error ? err.message : String(err)}`);
+              });
             },
           }).open();
           return;
@@ -444,6 +491,9 @@ export default class ObsCompanionPlugin extends Plugin {
       text: payload.text,
       audioBytes: payload.audioBytes,
       audioMimeType: payload.audioMimeType,
+      file: payload.file,
+      retainAudio: Boolean(payload.audioBytes),
+      deferCommentary: this.settings.deferCommentary,
       preferredAgent: this.settings.activeAgent,
       translateToEnglish: this.settings.translateToEnglish,
     });

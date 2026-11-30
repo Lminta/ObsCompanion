@@ -11,6 +11,8 @@ export interface AgentRunContext {
   prompt: string;
   timeoutMs: number;
   audioFilePath?: string;
+  imageFilePath?: string;
+  readOnly?: boolean;
 }
 
 export interface AgentAdapter {
@@ -122,7 +124,7 @@ export function extractAgentJson<T extends Record<string, unknown>>(rawStdout: s
   try {
     const parsed = JSON.parse(trimmed) as Record<string, unknown>;
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      if (typeof parsed.status === "string") {
+      if (["done", "merged", "needs_clarification", "error"].includes(String(parsed.status))) {
         return parsed as T;
       }
       // Unwrap common CLI --output-format json envelopes (claude / agy)
@@ -135,6 +137,7 @@ export function extractAgentJson<T extends Record<string, unknown>>(rawStdout: s
         const inner = extractAgentJson<T>(innerText);
         if (inner) return inner;
       }
+      if (typeof parsed.status === "string") return parsed as T;
     }
   } catch {
     // Fall through to block/brace scanning
@@ -213,6 +216,10 @@ export function parseSecretaryOutcome(res: ExecResult, agentName: string): Agent
         modifiedFiles: Array.isArray(parsed.modifiedFiles)
           ? parsed.modifiedFiles.map(String)
           : [],
+        topicFiles: Array.isArray(parsed.topicFiles) ? parsed.topicFiles.filter((file): file is string => typeof file === "string") : undefined,
+        commentary: Array.isArray(parsed.commentary)
+          ? parsed.commentary.filter((entry) => entry && Number.isInteger(entry.note) && typeof entry.text === "string")
+          : undefined,
         tagsUsed: Array.isArray(parsed.tagsUsed) ? parsed.tagsUsed.map(String) : undefined,
         linkedNotes: Array.isArray(parsed.linkedNotes)
           ? parsed.linkedNotes.map(String)

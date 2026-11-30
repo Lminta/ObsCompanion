@@ -15,6 +15,8 @@ export class AntigravityAdapter implements AgentAdapter {
   readonly displayName = "Google Antigravity (agy)";
   readonly capabilities: AgentCapabilities = {
     audio: true,
+    image: true,
+    video: true,
     vaultTools: true,
   };
 
@@ -34,7 +36,7 @@ export class AntigravityAdapter implements AgentAdapter {
     const effortArgs = await this.captureEffortArgs(ctx.vaultPath);
     const res = await execProcess(
       this.binary,
-      ["-p", ctx.prompt, "--dangerously-skip-permissions", "--output-format", "json", ...effortArgs],
+      ["-p", ctx.prompt, ...(ctx.readOnly ? ["--mode", "plan"] : ["--dangerously-skip-permissions"]), "--output-format", "json", ...effortArgs],
       {
         cwd: ctx.vaultPath,
         timeoutMs: ctx.timeoutMs,

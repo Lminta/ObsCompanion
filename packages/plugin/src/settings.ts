@@ -7,6 +7,7 @@ export interface ObsCompanionSettings {
   deviceId: string;
   activeAgent: AgentId;
   translateToEnglish: boolean;
+  deferCommentary: boolean;
   workerUrl: string;
   workerToken: string;
   syncEnabled: boolean;
@@ -22,6 +23,7 @@ export function createDefaultSettings(): ObsCompanionSettings {
     deviceId: generateId(platformTag),
     activeAgent: "antigravity",
     translateToEnglish: false,
+    deferCommentary: true,
     workerUrl: "http://127.0.0.1:27182",
     workerToken: "",
     syncEnabled: false,
@@ -70,9 +72,9 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
       )
       .addDropdown((dd) =>
         dd
-          .addOption("antigravity", "Google Antigravity (agy) — text + voice")
+          .addOption("antigravity", "Google Antigravity (agy) — text, audio, images, video")
           .addOption("claude", "Claude Code — text")
-          .addOption("codex", "OpenAI Codex CLI — text")
+          .addOption("codex", "OpenAI Codex CLI — text + images")
           .setValue(this.plugin.settings.activeAgent)
           .onChange(async (val) => {
             this.plugin.settings.activeAgent = val as AgentId;
@@ -88,6 +90,16 @@ export class ObsCompanionSettingTab extends PluginSettingTab {
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.translateToEnglish).onChange(async (val) => {
           this.plugin.settings.translateToEnglish = val;
+          await this.plugin.saveSettings();
+        }),
+      );
+
+    new Setting(containerEl)
+      .setName("Add agent commentary after captures")
+      .setDesc("When the queue is idle, a second agent pass can add a collapsed callout to captured notes.")
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.deferCommentary).onChange(async (val) => {
+          this.plugin.settings.deferCommentary = val;
           await this.plugin.saveSettings();
         }),
       );

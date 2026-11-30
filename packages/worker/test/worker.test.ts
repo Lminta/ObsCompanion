@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { after, before, describe, it } from "node:test";
 import {
   InboxQueue,
+  COMMENTARY_DIR,
   NEEDS_REVIEW_DIR,
   bytesToBase64,
   normalizeVaultPath,
+  retainedSourcePath,
 } from "@obs-companion/core";
 import type {
   AgentOutcome,
@@ -33,7 +36,8 @@ class MockAgentAdapter implements AgentAdapter {
   readonly capabilities;
   lastPrompt = "";
   lastAudioPath?: string;
-  beforeSecretary?: () => Promise<void>;
+  beforeSecretary?: (ctx: AgentRunContext) => Promise<void>;
+  readOnlyOutcome?: AgentOutcome;
   nextSecretaryOutcome: AgentOutcome = {
     status: "done",
     summary: "Created note Ideas/Test.md",
@@ -57,17 +61,16 @@ class MockAgentAdapter implements AgentAdapter {
   }
 
   async runSecretary(ctx: AgentRunContext): Promise<AgentOutcome> {
-    await this.beforeSecretary?.();
+    await this.beforeSecretary?.(ctx);
     this.lastPrompt = ctx.prompt;
     this.lastAudioPath = ctx.audioFilePath;
+    if (ctx.readOnly && this.readOnlyOutcome) return this.readOnlyOutcome;
     if (this.nextSecretaryOutcome.status === "done") {
-      const target = path.join(ctx.vaultPath, "Ideas", "Test.md");
-      await fs.mkdir(path.dirname(target), { recursive: true });
-      await fs.writeFile(
-        target,
-        "# Test\n\n> [!raw]- Raw input\n> Raw note\n",
-        "utf8",
-      );
+      for (const note of this.nextSecretaryOutcome.createdFiles) {
+        const target = path.join(ctx.vaultPath, note);
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        await fs.writeFile(target, "# Test\n\n> [!raw]- Raw input\n> Raw note\n", "utf8");
+      }
     }
     return this.nextSecretaryOutcome;
   }
@@ -122,6 +125,12 @@ describe("@obs-companion/worker JSON extraction", () => {
     const parsed = extractAgentJson<{ status: string; summary: string }>(wrapped);
     assert.equal(parsed?.status, "done");
     assert.equal(parsed?.summary, "OK");
+    const agy = extractAgentJson<{ status: string; topicFiles: string[] }>(JSON.stringify({
+      status: "SUCCESS",
+      response: '{"status":"done","summary":"OK","topicFiles":["Voice.md"]}',
+    }));
+    assert.equal(agy?.status, "done");
+    assert.deepEqual(agy?.topicFiles, ["Voice.md"]);
   });
 });
 
@@ -164,6 +173,11 @@ if (args[0] === "--help") {
     assert.ok(!(await readArgs()).includes("--effort"));
     await new CodexAdapter(binary, "default").runSecretary(ctx);
     assert.ok(!(await readArgs()).some((arg) => arg.startsWith("model_reasoning_effort")));
+    const fastCodex = new CodexAdapter(binary, "low", true);
+    await fastCodex.runSecretary(ctx);
+    assert.ok((await readArgs()).includes('service_tier="fast"'));
+    await fastCodex.runSecretary({ ...ctx, readOnly: true });
+    assert.ok(!(await readArgs()).includes('service_tier="fast"'));
   } finally {
     await fs.rm(vaultPath, { recursive: true, force: true });
   }
@@ -347,6 +361,8 @@ describe("@obs-companion/worker HTTP bridge & poller", () => {
       const failure = (await readQueue()).captures.find(({ id }) => id === "queue-status-test");
       assert.equal(failure?.state, "timed_out");
       assert.equal(failure.detail, "Agent timed out.");
+      assert.ok(failure.timings?.queueMs !== undefined);
+      assert.ok(failure.timings?.agentMs !== undefined);
     } finally {
       held.resolve();
       finish.resolve();
@@ -403,4 +419,67 @@ describe("@obs-companion/worker HTTP bridge & poller", () => {
     assert.equal(cycle2.reviewNotesCreated.length, 1);
     assert.ok(cycle2.reviewNotesCreated[0].startsWith(`${NEEDS_REVIEW_DIR}/`));
   });
+});
+
+it("retains one offline original and runs deferred commentary behind pending captures", async () => {
+  const vaultPath = await fs.mkdtemp(path.join(os.tmpdir(), "obs-companion-sources-"));
+  const config = createDefaultConfig({ vaultPath });
+  const adapter = new MockAgentAdapter("antigravity", true);
+  const registry = new AgentRegistry(config, { antigravity: adapter });
+  const runtime = new WorkerRuntime({ config, registry, log: () => {} });
+  const began = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const firstId = "needs-commentary";
+  adapter.readOnlyOutcome = {
+    status: "done", summary: "Reviewed", createdFiles: [], modifiedFiles: [],
+    commentary: [{ note: 1, text: "Useful idea\n\n- Next step" }],
+  };
+  adapter.beforeSecretary = async (ctx) => {
+    if (!ctx.readOnly) return;
+    assert.notEqual(ctx.vaultPath, vaultPath);
+    began.resolve();
+    await finish.promise;
+  };
+  try {
+    const bytes = new TextEncoder().encode("Document body\nSecond line\n");
+    const { item } = await runtime.inbox.enqueueCapture({
+      deviceId: "offline-android", source: "file", file: { fileName: "Source #1.md", bytes },
+    });
+    assert.equal(item.version, 2);
+    assert.ok(item.file?.vaultPath);
+    await runtime.runDirectCapture({
+      id: firstId, deviceId: "linux", source: "text", text: "Raw note",
+      createdAt: new Date().toISOString(), deferCommentary: true,
+    });
+    await runtime.withLock(async () => {});
+    assert.equal((await runtime.getQueue()).captures.find(({ id }) => id === firstId)?.commentary, "queued");
+
+    adapter.nextSecretaryOutcome = {
+      status: "done", summary: "Filed from the inbox", createdFiles: ["Ideas/A.md", "Ideas/B.md", "Ideas/Hub.md"],
+      modifiedFiles: [], topicFiles: ["Ideas/A.md", "Ideas/B.md"],
+    };
+    const cycle = await runtime.runPollCycle();
+    assert.deepEqual(cycle.processedInbox, [item.id]);
+    assert.match(adapter.lastPrompt, /Document body/);
+    assert.equal(await runtime.vaultFs.exists(item.file.vaultPath), false);
+    const original = retainedSourcePath(item.id, "Source #1.md");
+    assert.deepEqual(await runtime.vaultFs.readBinary(original), bytes);
+    const link = `[[${original}|Original source]]`;
+    for (const note of ["Ideas/A.md", "Ideas/B.md"]) assert.ok((await runtime.vaultFs.readText(note)).includes(link));
+    assert.ok(!(await runtime.vaultFs.readText("Ideas/Hub.md")).includes(link));
+
+    await began.promise;
+    assert.doesNotMatch(await runtime.vaultFs.readText("Ideas/Test.md"), /Agent commentary/);
+    finish.resolve();
+    for (let attempt = 0; attempt < 100 && (await runtime.vaultFs.listFiles(COMMENTARY_DIR)).length; attempt++) await delay(10);
+    assert.equal((await runtime.getQueue()).captures.find(({ id }) => id === firstId)?.commentary, "done");
+    await runtime.runPollCycle();
+    const note = await runtime.vaultFs.readText("Ideas/Test.md");
+    assert.equal(note.match(/\[!note\]- Agent commentary/g)?.length, 1);
+    assert.match(note, /> Useful idea\n>\n> - Next step/);
+    assert.match(note, /> Raw note/);
+  } finally {
+    finish.resolve();
+    await fs.rm(vaultPath, { recursive: true, force: true });
+  }
 });

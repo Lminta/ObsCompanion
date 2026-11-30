@@ -26,6 +26,7 @@ export interface WorkerConfig {
   antigravityCaptureEffort: CaptureEffort | "xhigh" | "max";
   claudeCaptureEffort: CaptureEffort;
   codexCaptureEffort: CaptureEffort;
+  codexCaptureFastMode: boolean;
   binaries: WorkerAgentBinaries;
   pollIntervalSeconds: number;
   extraIgnorePatterns: string[];
@@ -55,6 +56,7 @@ export function createDefaultConfig(overrides: Partial<WorkerConfig> & { vaultPa
     antigravityCaptureEffort: overrides.antigravityCaptureEffort ?? "low",
     claudeCaptureEffort: overrides.claudeCaptureEffort ?? "low",
     codexCaptureEffort: overrides.codexCaptureEffort ?? "low",
+    codexCaptureFastMode: overrides.codexCaptureFastMode ?? false,
     binaries: overrides.binaries ?? {},
     pollIntervalSeconds: overrides.pollIntervalSeconds ?? 45,
     extraIgnorePatterns: overrides.extraIgnorePatterns ?? [],

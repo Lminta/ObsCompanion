@@ -2,11 +2,12 @@ import type { VaultFS } from "../sync/interfaces.ts";
 import type {
   AgentId,
   CaptureActivity,
+  CaptureSource,
   DeferredConflictPackage,
   InboxItem,
 } from "../types.ts";
 import { CONFLICTS_DIR, INBOX_DIR } from "../types.ts";
-import { base64ToBytes, generateId } from "../utils/hash.ts";
+import { base64ToBytes, generateId, sha256Text } from "../utils/hash.ts";
 import { joinVaultPath, normalizeVaultPath } from "../utils/path.ts";
 
 function mimeToExt(mimeType: string): string {
@@ -19,12 +20,12 @@ function mimeToExt(mimeType: string): string {
   return "bin";
 }
 
-export function describeCapture(item: Pick<InboxItem, "id" | "createdAt" | "text" | "source">, agent?: AgentId): CaptureActivity {
+export function describeCapture(item: Pick<InboxItem, "id" | "createdAt" | "text" | "source" | "file">, agent?: AgentId): CaptureActivity {
   return {
     id: item.id,
     createdAt: item.createdAt,
     title: item.text?.trim().replace(/\s+/g, " ").slice(0, 96) ||
-      (item.source === "voice" ? "Voice capture" : "Text capture"),
+      item.file?.fileName || (item.source === "voice" ? "Voice capture" : "Text capture"),
     agent,
     state: "queued",
   };
@@ -41,11 +42,14 @@ export class InboxQueue {
   async enqueueCapture(params: {
     id?: string;
     deviceId: string;
-    source: "text" | "voice";
+    source: CaptureSource;
     text?: string;
     audioBytes?: Uint8Array;
     audioBase64?: string;
     audioMimeType?: string;
+    file?: { fileName: string; mimeType?: string; bytes: Uint8Array };
+    retainAudio?: boolean;
+    deferCommentary?: boolean;
     preferredAgent?: AgentId;
     translateToEnglish?: boolean;
   }): Promise<{ item: InboxItem; jsonPath: string }> {
@@ -64,8 +68,11 @@ export class InboxQueue {
       await this.fs.writeBinary(audioVaultPath, audioBytes);
     }
 
+    const filePath = params.file && joinVaultPath(INBOX_DIR, `${sha256Text(id)}.source`);
+    if (filePath && params.file) await this.fs.writeBinary(filePath, params.file.bytes);
+
     const item: InboxItem = {
-      version: 1,
+      version: params.file ? 2 : 1,
       id,
       createdAt,
       deviceId: params.deviceId,
@@ -73,12 +80,20 @@ export class InboxQueue {
       text: params.text,
       audioVaultPath,
       audioMimeType: params.audioMimeType,
+      file: params.file && { fileName: params.file.fileName, mimeType: params.file.mimeType, vaultPath: filePath },
+      retainAudio: params.retainAudio,
+      deferCommentary: params.deferCommentary,
       preferredAgent: params.preferredAgent,
       translateToEnglish: params.translateToEnglish,
     };
 
     const jsonPath = joinVaultPath(INBOX_DIR, `${id}.json`);
-    await this.fs.writeText(jsonPath, JSON.stringify(item, null, 2));
+    try {
+      await this.fs.writeText(jsonPath, JSON.stringify(item, null, 2));
+    } catch (err) {
+      if (filePath) await this.fs.deleteFile(filePath).catch(() => {});
+      throw err;
+    }
     return { item, jsonPath };
   }
 
@@ -94,7 +109,7 @@ export class InboxQueue {
       try {
         const raw = await this.fs.readText(norm);
         const parsed = JSON.parse(raw) as InboxItem;
-        if (parsed && parsed.version === 1 && parsed.id) {
+        if (parsed && (parsed.version === 1 || parsed.version === 2) && parsed.id) {
           items.push({ path: norm, item: parsed });
         }
       } catch {
@@ -114,6 +129,8 @@ export class InboxQueue {
     if (item.audioVaultPath && (await this.fs.exists(item.audioVaultPath))) {
       await this.fs.deleteFile(item.audioVaultPath);
     }
+    const filePath = joinVaultPath(INBOX_DIR, `${sha256Text(item.id)}.source`);
+    if (item.file?.vaultPath === filePath) await this.fs.deleteFile(filePath);
   }
 
   /** Save a deferred conflict package for PC worker AI-merge when local worker is unavailable. */

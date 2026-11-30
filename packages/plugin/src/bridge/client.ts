@@ -1,5 +1,6 @@
 import type {
   AgentId,
+  AgentCapabilities,
   AgentOutcome,
   CaptureRequest,
   HttpClient,
@@ -82,13 +83,14 @@ export class BridgeClient {
    * Returns true ONLY when the selected agent natively supports audio file input.
    * When false (Claude Code / Codex), the UI hides the microphone button.
    */
-  isAudioSupported(agentId?: AgentId): boolean {
+  getCaptureCapabilities(agentId?: AgentId): Pick<AgentCapabilities, "audio" | "image" | "video"> {
     const id = agentId ?? this.getConfig().activeAgent;
     const live = this.lastHealth?.agents.find((a) => a.id === id);
-    if (live) {
-      return live.capabilities.audio;
-    }
-    return DEFAULT_AUDIO_CAPABILITY[id] ?? false;
+    return live?.capabilities ?? {
+      audio: DEFAULT_AUDIO_CAPABILITY[id] ?? false,
+      image: id === "codex" || id === "antigravity",
+      video: id === "antigravity",
+    };
   }
 
   async sendCapture(request: CaptureRequest): Promise<AgentOutcome> {
@@ -120,6 +122,22 @@ export class BridgeClient {
     if (res.status === 404) return null;
     if (res.status !== 200) throw new Error(`Worker returned HTTP ${res.status}`);
     return res.json<WorkerQueueResponse>();
+  }
+
+  async summarize(content: string): Promise<string> {
+    const res = await this.http.request({
+      url: `${this.baseUrl()}/summarize`,
+      method: "POST",
+      headers: this.authHeaders(),
+      body: JSON.stringify({ content, agent: this.getConfig().activeAgent }),
+      timeoutMs: 310_000,
+    });
+    if (res.status === 404) throw new Error("Update the local worker to generate a summary.");
+    if (res.status === 401) throw new Error("The local worker rejected the plugin’s bearer token.");
+    const outcome = res.json<AgentOutcome>();
+    if (outcome.status === "done") return outcome.summary;
+    if (outcome.status === "needs_clarification") throw new Error(outcome.question);
+    throw new Error(outcome.message || `The worker returned HTTP ${res.status}.`);
   }
 
   async sendMerge(request: MergeRequest): Promise<MergeOutcome> {

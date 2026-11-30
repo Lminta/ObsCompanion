@@ -3,6 +3,8 @@ export type AgentId = "antigravity" | "claude" | "codex";
 export interface AgentCapabilities {
   /** Whether the agent can natively ingest raw audio files in headless mode. */
   audio: boolean;
+  image?: boolean;
+  video?: boolean;
   /** Whether the agent supports structured file read/write tools inside the vault. */
   vaultTools: boolean;
 }
@@ -25,14 +27,27 @@ export interface AudioAttachment {
   vaultPath?: string;
 }
 
+export type CaptureSource = "text" | "voice" | "file";
+export type SourceFileKind = "text" | "audio" | "image" | "video";
+
+export interface CaptureFile {
+  fileName: string;
+  mimeType?: string;
+  base64?: string;
+  vaultPath?: string;
+}
+
 export interface CaptureRequest {
   id: string;
   createdAt: string;
-  source: "text" | "voice";
+  source: CaptureSource;
   /** Text input from the user (optional when source is "voice"). */
   text?: string;
   /** Optional audio payload (only accepted when active agent has capabilities.audio === true). */
   audio?: AudioAttachment;
+  file?: CaptureFile;
+  retainAudio?: boolean;
+  deferCommentary?: boolean;
   /** Preferred agent override; falls back to worker default. */
   agent?: AgentId;
   /** Optional clarification answer when continuing a previous needs_clarification turn. */
@@ -49,6 +64,8 @@ export type AgentOutcome =
       summary: string;
       createdFiles: string[];
       modifiedFiles: string[];
+      topicFiles?: string[];
+      commentary?: Array<{ note: number; text: string }>;
       tagsUsed?: string[];
       linkedNotes?: string[];
     }
@@ -73,6 +90,12 @@ export interface CaptureActivity {
   state: "queued" | "processing" | "done" | "needs_clarification" | "error" | "timed_out";
   startedAt?: string;
   detail?: string;
+  timings?: {
+    uploadMs?: number;
+    queueMs?: number;
+    agentMs?: number;
+  };
+  commentary?: "queued" | "processing" | "done" | "omitted" | "error";
 }
 
 export interface WorkerQueueResponse {
@@ -115,15 +138,18 @@ export type MergeOutcome =
 
 /** Stored inside `.obs-companion/inbox/<id>.json` when local worker is unreachable. */
 export interface InboxItem {
-  version: 1;
+  version: 1 | 2;
   id: string;
   createdAt: string;
   deviceId: string;
-  source: "text" | "voice";
+  source: CaptureSource;
   text?: string;
   /** Relative vault path to the audio blob inside `.obs-companion/inbox/`. */
   audioVaultPath?: string;
   audioMimeType?: string;
+  file?: CaptureFile;
+  retainAudio?: boolean;
+  deferCommentary?: boolean;
   preferredAgent?: AgentId;
   translateToEnglish?: boolean;
 }
@@ -149,6 +175,7 @@ export interface WorkerHealthResponse {
   agents: AgentDescriptor[];
   vaultPath: string;
   syncEnabled: boolean;
+  fileCapture?: true;
 }
 
 export interface GoogleDriveCredentials {
@@ -170,6 +197,8 @@ export const INBOX_DIR = `${OBS_COMPANION_DIR}/inbox`;
 export const CONFLICTS_DIR = `${OBS_COMPANION_DIR}/conflicts`;
 export const BACKUPS_DIR = `${OBS_COMPANION_DIR}/backups`;
 export const BASE_CACHE_DIR = `${OBS_COMPANION_DIR}/base-cache`;
+export const COMMENTARY_DIR = `${OBS_COMPANION_DIR}/commentary`;
+export const CAPTURE_SOURCES_DIR = "ObsCompanion Sources";
 export const NEEDS_REVIEW_DIR = "_needs_review";
 export const SYNC_STATE_PATH = `${OBS_COMPANION_DIR}/sync-state.json`;
 export const OMALAUNCHER_STATE_PATH = `${OBS_COMPANION_DIR}/omalauncher-state.json`;

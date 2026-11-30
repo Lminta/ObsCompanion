@@ -1,6 +1,8 @@
 import {
   BACKUPS_DIR,
   BASE_CACHE_DIR,
+  CAPTURE_SOURCES_DIR,
+  COMMENTARY_DIR,
   OBS_COMPANION_DIR,
   OMALAUNCHER_STATE_PATH,
   SYNC_STATE_PATH,
@@ -62,6 +64,7 @@ const DEFAULT_IGNORED_PREFIXES = [
   ".trash/",
   `${BACKUPS_DIR}/`,
   `${BASE_CACHE_DIR}/`,
+  `${COMMENTARY_DIR}/`,
   ".obsidian/plugins/obs-companion/",
 ];
 
@@ -81,6 +84,7 @@ export function shouldIgnoreFromSync(vaultPath: string, extraIgnorePatterns: str
   const norm = normalizeVaultPath(vaultPath);
   if (!norm) return true;
   if (DEFAULT_IGNORED_EXACT.has(norm)) return true;
+  if (norm.startsWith(`${CAPTURE_SOURCES_DIR}/`) && norm.split("/")[2]?.startsWith(".upload-")) return true;
   if (dirnameVaultPath(norm) === OBS_COMPANION_DIR &&
       /^omalauncher-state \(conflict .+\)\.json$/.test(basenameVaultPath(norm))) {
     return true;
