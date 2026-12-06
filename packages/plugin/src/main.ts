@@ -70,6 +70,7 @@ export default class ObsCompanionPlugin extends Plugin {
   private applyingAndroidDeletions = false;
   private pkceSession: PendingPkceSession | null = null;
   private readonly submittedCaptures = new Map<string, CaptureActivity>();
+  private readonly captureConfirmations = new Map<string, () => void>();
   private captureModal?: CaptureModal;
 
   async onload(): Promise<void> {
@@ -375,7 +376,10 @@ export default class ObsCompanionPlugin extends Plugin {
       onSubmit: async (payload) => {
         const health = await this.bridge.checkHealth();
         if (payload.file && health && !health.fileCapture) throw new Error("Update the local worker to capture files.");
-        await this.handleCaptureSubmit(payload, Boolean(health));
+        // The queue can confirm receipt while the POST is still processing the capture.
+        await new Promise<void>((resolve, reject) => {
+          void this.handleCaptureSubmit(payload, Boolean(health), { onAccepted: resolve }).then(resolve, reject);
+        });
       },
       onClosed: () => { this.captureModal = undefined; },
     });
@@ -386,7 +390,15 @@ export default class ObsCompanionPlugin extends Plugin {
     const [health, { queue, queueError }, pending] = await Promise.all([
       this.bridge.checkHealth(2500),
       this.bridge.getQueue().then(
-        (queue) => ({ queue, queueError: undefined }),
+        (queue) => {
+          for (const capture of queue?.captures ?? []) {
+            this.captureConfirmations.get(capture.id)?.();
+            if (this.submittedCaptures.has(capture.id) && capture.state !== "queued" && capture.state !== "processing") {
+              this.rememberCapture(capture);
+            }
+          }
+          return { queue, queueError: undefined };
+        },
         (queueError: unknown) => ({ queue: null, queueError }),
       ),
       this.inbox.listPendingCaptures(),
@@ -451,10 +463,12 @@ export default class ObsCompanionPlugin extends Plugin {
   private async handleCaptureSubmit(
     payload: CaptureSubmitPayload,
     workerOnline: boolean,
-    clarificationAnswer?: string,
-    previousId?: string,
+    { clarificationAnswer, id = generateId("cap"), onAccepted }: {
+      clarificationAnswer?: string;
+      id?: string;
+      onAccepted?: () => void;
+    } = {},
   ): Promise<void> {
-    const id = previousId ?? generateId("cap");
     const capabilities = this.bridge.getCaptureCapabilities(this.settings.activeAgent);
     if (payload.file) {
       const kind = sourceFileKind(payload.file.fileName, payload.file.mimeType);
@@ -495,6 +509,14 @@ export default class ObsCompanionPlugin extends Plugin {
       };
       const activity = describeCapture(req, req.agent);
       this.rememberCapture({ ...activity, detail: "Submitted to the local worker." });
+      let workerConfirmed = false;
+      if (onAccepted) {
+        this.captureConfirmations.set(id, () => {
+          workerConfirmed = true;
+          this.captureConfirmations.delete(id);
+          onAccepted();
+        });
+      }
 
       try {
         const outcome = await this.bridge.sendCapture(req);
@@ -514,7 +536,7 @@ export default class ObsCompanionPlugin extends Plugin {
             options: outcome.options,
             context: outcome.context,
             onSubmit: (answer) => {
-              void this.handleCaptureSubmit(payload, true, answer, id).catch((err) => {
+              void this.handleCaptureSubmit(payload, true, { clarificationAnswer: answer, id }).catch((err) => {
                 new Notice(`Could not continue capture: ${err instanceof Error ? err.message : String(err)}`);
               });
             },
@@ -526,6 +548,7 @@ export default class ObsCompanionPlugin extends Plugin {
           ...activity, state: outcome.timedOut ? "timed_out" : "error", detail: outcome.message,
         });
       } catch (err) {
+        if (workerConfirmed) return;
         const queue = await this.bridge.getQueue().catch(() => null);
         const accepted = queue?.captures.find((capture) => capture.id === id);
         if (accepted) {
@@ -534,6 +557,7 @@ export default class ObsCompanionPlugin extends Plugin {
           }
           return;
         }
+        if (workerConfirmed) return;
         if (err instanceof ObsidianHttpTimeoutError) {
           this.rememberCapture({
             ...activity, state: "timed_out", detail: "The worker did not confirm the capture. Check the queue and vault before resubmitting.",
@@ -543,6 +567,8 @@ export default class ObsCompanionPlugin extends Plugin {
         console.warn("[obs-companion] Local worker call failed, falling back to inbox:", err);
         this.submittedCaptures.delete(id);
         await this.enqueueToOfflineInbox(id, payload);
+      } finally {
+        this.captureConfirmations.delete(id);
       }
       return;
     }
@@ -566,7 +592,7 @@ export default class ObsCompanionPlugin extends Plugin {
     });
 
     if (this.settings.syncEnabled && this.settings.googleDrive?.refreshToken) {
-      await this.runSyncNow(false);
+      void this.runSyncNow(false);
     }
   }
 
