@@ -12,6 +12,7 @@ import {
   GoogleDriveProvider,
   InboxQueue,
   SyncEngine,
+  base64ToBytes,
   basenameVaultPath,
   describeCapture,
   dirnameVaultPath,
@@ -42,6 +43,13 @@ export interface PollCycleResult {
   errors: string[];
 }
 
+/** Default exponential backoff delays before automatic retries on the same worker: 15m, 1h, 4h. */
+export const DEFAULT_CAPTURE_RETRY_BACKOFF_MS = [
+  15 * 60_000,
+  60 * 60_000,
+  4 * 60 * 60_000,
+];
+
 export class WorkerRuntime {
   readonly config: WorkerConfig;
   readonly configPath?: string;
@@ -51,6 +59,7 @@ export class WorkerRuntime {
   readonly syncEngine?: SyncEngine;
   readonly omalauncherBridge?: OmalauncherFolderBridge;
   private readonly log: (msg: string) => void;
+  private readonly retryBackoffMs: number[];
   private lockPromise: Promise<void> = Promise.resolve();
   private timer?: NodeJS.Timeout;
   private syncing = false;
@@ -65,6 +74,7 @@ export class WorkerRuntime {
     configPath?: string;
     registry: AgentRegistry;
     storage?: StorageProvider;
+    retryBackoffMs?: number[];
     log?: (msg: string) => void;
   }) {
     this.config = params.config;
@@ -74,6 +84,7 @@ export class WorkerRuntime {
     this.inbox = new InboxQueue(this.vaultFs);
     this.commentary = new DeferredCommentary(this.vaultFs, this.registry);
     this.attempts = new AgentAttempts(this.vaultFs);
+    this.retryBackoffMs = params.retryBackoffMs ?? DEFAULT_CAPTURE_RETRY_BACKOFF_MS;
     this.log = params.log ?? ((msg) => console.log(`[obs-worker] ${msg}`));
 
     const storage =
@@ -147,9 +158,71 @@ export class WorkerRuntime {
       if (outcome.status === "done") {
         await this.omalauncherBridge?.pushToAndroid().catch(() => {});
         await this.syncVault().catch((err) => this.log(`Post-capture sync error: ${err}`));
+      } else if (outcome.status === "error" && !outcome.permanent) {
+        // Persist failed direct captures into the durable Drive-synced inbox so they survive
+        // restarts, retry automatically with backoff here, or get picked up by another worker.
+        try {
+          await this.persistFailedDirectCapture(request, outcome.message);
+          await this.omalauncherBridge?.pushToAndroid().catch(() => {});
+          await this.syncVault().catch((err) => this.log(`Failed-capture queue sync error: ${err}`));
+        } catch (err) {
+          this.log(`Could not persist failed capture ${request.id} to inbox: ${err}`);
+        }
       }
       return outcome;
     }).finally(() => this.scheduleCommentary());
+  }
+
+  private async persistFailedDirectCapture(request: CaptureRequest, errorMessage: string): Promise<void> {
+    await this.inbox.enqueueCapture({
+      id: request.id,
+      createdAt: request.createdAt,
+      deviceId: request.deviceId,
+      source: request.source,
+      text: request.text,
+      audioBase64: request.audio?.base64,
+      audioMimeType: request.audio?.mimeType,
+      file: request.file?.base64
+        ? {
+            fileName: request.file.fileName,
+            mimeType: request.file.mimeType,
+            bytes: base64ToBytes(request.file.base64),
+          }
+        : undefined,
+      retainAudio: request.retainAudio,
+      deferCommentary: request.deferCommentary,
+      preferredAgent: request.agent ?? this.config.activeAgent,
+      translateToEnglish: request.translateToEnglish ?? this.config.translateToEnglish,
+    });
+    const key = `capture:${request.id}`;
+    const capture = this.captureActivity.get(request.id) ??
+      describeCapture(request, request.agent ?? this.config.activeAgent);
+    await this.recordFailedCaptureAttempt(key, capture, errorMessage, 0);
+    this.log(`Saved failed direct capture ${request.id} to inbox for retry: ${errorMessage}`);
+  }
+
+  private async recordFailedCaptureAttempt(
+    key: string,
+    capture: CaptureActivity,
+    errorMessage: string,
+    previousAttempts: number,
+  ): Promise<CaptureActivity> {
+    const attemptCount = previousAttempts + 1;
+    const delayMs = this.retryBackoffMs[attemptCount - 1];
+    const nextRetryAt = delayMs !== undefined ? new Date(Date.now() + delayMs).toISOString() : undefined;
+    const suffix = nextRetryAt
+      ? `Queued for automatic retry (attempt ${attemptCount}/${this.retryBackoffMs.length}).`
+      : "Automatic retries paused.";
+    const recorded: CaptureActivity = {
+      ...capture,
+      state: capture.state === "timed_out" ? "timed_out" : "error",
+      attemptCount,
+      nextRetryAt,
+      detail: `${errorMessage} ${suffix}`,
+    };
+    await this.attempts.finish(key, recorded);
+    this.rememberCapture(recorded);
+    return recorded;
   }
 
   private rememberCapture(activity: CaptureActivity): void {
@@ -438,7 +511,13 @@ export class WorkerRuntime {
             mutatedVault = true;
             continue;
           }
-          if (last !== undefined && !retryFailed) continue;
+          const retryDue = Boolean(
+            last &&
+              (last.state === "error" || last.state === "timed_out") &&
+              last.nextRetryAt &&
+              Date.parse(last.nextRetryAt) <= Date.now(),
+          );
+          if (last !== undefined && !retryFailed && !retryDue) continue;
           const attachment = item.file?.vaultPath ?? item.audioVaultPath;
           if (attachment && !(await this.vaultFs.exists(attachment))) continue;
           if (!await this.attempts.begin(key, last !== undefined)) continue;
@@ -490,11 +569,17 @@ export class WorkerRuntime {
             mutatedVault = true;
           } else {
             const capture = this.captureActivity.get(item.id)!;
-            const paused = { ...capture, detail: `${outcome.message} Automatic retries paused.` };
-            await this.attempts.finish(key, paused);
-            this.rememberCapture(paused);
+            const prevAttempts = retryFailed ? 0 : (last?.attemptCount ?? (last !== undefined ? 1 : 0));
+            const recorded = await this.recordFailedCaptureAttempt(
+              key,
+              capture,
+              outcome.message,
+              prevAttempts,
+            );
             result.errors.push(`Capture ${item.id} failed: ${outcome.message}`);
-            this.log(`Capture ${item.id} paused (kept in inbox): ${outcome.message}`);
+            this.log(
+              `Capture ${item.id} ${recorded.nextRetryAt ? `scheduled for retry at ${recorded.nextRetryAt}` : "paused"} (kept in inbox): ${outcome.message}`,
+            );
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);

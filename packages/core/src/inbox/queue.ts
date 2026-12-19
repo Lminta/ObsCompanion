@@ -47,6 +47,7 @@ export class InboxQueue {
   /** Save a raw capture into `.obs-companion/inbox/` for async processing via Google Drive. */
   async enqueueCapture(params: {
     id?: string;
+    createdAt?: string;
     deviceId: string;
     source: CaptureSource;
     text?: string;
@@ -60,7 +61,7 @@ export class InboxQueue {
     translateToEnglish?: boolean;
   }): Promise<{ item: InboxItem; jsonPath: string }> {
     const id = params.id ?? generateId("cap");
-    const createdAt = new Date().toISOString();
+    const createdAt = params.createdAt ?? new Date().toISOString();
     await this.fs.ensureDir(INBOX_DIR);
 
     let audioVaultPath: string | undefined;

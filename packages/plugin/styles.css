@@ -248,6 +248,12 @@
   white-space: nowrap;
 }
 
+.obs-companion-queue-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: 4px 0 8px;
+}
+
 .obs-companion-queue {
   flex: 1;
   min-height: 0;

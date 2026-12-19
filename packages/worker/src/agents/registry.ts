@@ -121,19 +121,25 @@ export class AgentRegistry {
       let sourcePath: string | undefined;
       let file: Parameters<typeof buildSecretaryPrompt>[0]["file"];
 
-      if (request.file && request.audio) throw new Error("Send one attached file or voice recording per capture.");
-      if (request.source === "file" && !request.file) throw new Error("The capture is missing its source file.");
+      if (request.file && request.audio) {
+        return { status: "error", message: "Send one attached file or voice recording per capture.", permanent: true };
+      }
+      if (request.source === "file" && !request.file) {
+        return { status: "error", message: "The capture is missing its source file.", permanent: true };
+      }
       if (request.file) {
         const { fileName, mimeType, base64, vaultPath } = request.file;
         if (vaultPath && vaultPath !== `${INBOX_DIR}/${sha256Text(request.id)}.source`) {
-          throw new Error("Invalid vault inbox source path.");
+          return { status: "error", message: "Invalid vault inbox source path.", permanent: true };
         }
         const kind = sourceFileKind(fileName, mimeType);
         const bytes = vaultPath
           ? await fs.readFile(await this.vaultFs.resolveSafePath(vaultPath))
           : base64ToBytes(base64 ?? "");
         const error = sourceFileError(kind, bytes.byteLength, adapter.capabilities);
-        if (error || !kind) throw new Error(error);
+        if (error || !kind) {
+          return { status: "error", message: error ?? "Unsupported file type.", permanent: true };
+        }
 
         const documentText = kind === "text" ? decodeSourceDocument(bytes) : undefined;
 
@@ -149,16 +155,19 @@ export class AgentRegistry {
           return {
             status: "error",
             message: `Agent ${adapter.displayName} does not support direct audio file input in headless mode.`,
+            permanent: true,
           };
         }
         const { vaultPath, base64, fileName } = request.audio;
         const audioName = path.basename(retainedSourcePath(request.id, fileName || "voice.webm"));
-        if (vaultPath && path.posix.dirname(vaultPath) !== INBOX_DIR) throw new Error("Invalid vault inbox audio path.");
+        if (vaultPath && path.posix.dirname(vaultPath) !== INBOX_DIR) {
+          return { status: "error", message: "Invalid vault inbox audio path.", permanent: true };
+        }
         const bytes = vaultPath
           ? await fs.readFile(await this.vaultFs.resolveSafePath(vaultPath))
           : base64ToBytes(base64 ?? "");
         const error = sourceFileError("audio", bytes.byteLength, adapter.capabilities);
-        if (error) throw new Error(error);
+        if (error) return { status: "error", message: error, permanent: true };
         if (request.retainAudio) {
           sourcePath = await this.retainSource(request.id, audioName, bytes);
         }

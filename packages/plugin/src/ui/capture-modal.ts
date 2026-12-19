@@ -17,6 +17,7 @@ export interface CaptureModalOptions {
   panel: CapturePanel;
   capabilities: Pick<AgentCapabilities, "audio" | "image" | "video">;
   loadQueue: () => Promise<QueueSnapshot>;
+  onRetryFailed?: () => Promise<void>;
   onSubmit: (payload: CaptureSubmitPayload) => Promise<void>;
   onClosed: () => void;
 }
@@ -251,7 +252,7 @@ export class CaptureModal extends Modal {
       this.queueTab?.setText(count ? `Queue (${count})` : "Queue");
       workerStatus.setText(snapshot.agentStatus);
       workerStatus.toggleClass("is-online", snapshot.agentAvailable);
-    });
+    }, this.opts.onRetryFailed);
     this.queue.start();
 
     const handleSubmit = async () => {

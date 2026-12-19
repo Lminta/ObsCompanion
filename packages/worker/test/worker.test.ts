@@ -383,7 +383,8 @@ describe("@obs-companion/worker HTTP bridge & poller", () => {
       await request;
       const failure = (await readQueue()).captures.find(({ id }) => id === "queue-status-test");
       assert.equal(failure?.state, "timed_out");
-      assert.equal(failure.detail, "Agent timed out.");
+      assert.ok(failure.detail?.startsWith("Agent timed out."));
+      assert.ok(failure.nextRetryAt);
       assert.ok(failure.timings?.queueMs !== undefined);
       assert.ok(failure.timings?.agentMs !== undefined);
     } finally {
@@ -393,6 +394,11 @@ describe("@obs-companion/worker HTTP bridge & poller", () => {
       agyMock.beforeSecretary = undefined;
       agyMock.nextSecretaryOutcome = oldOutcome;
       await runtime.inbox.removeCapture(persisted.jsonPath, persisted.item);
+      for (const entry of await runtime.inbox.listPendingCaptures()) {
+        if (entry.item.id === "queue-status-test") {
+          await runtime.inbox.removeCapture(entry.path, entry.item);
+        }
+      }
     }
   });
 
@@ -608,7 +614,8 @@ it("pauses failed inbox captures and duplicate merge attempts across worker rest
     assert.equal(adapter.mergeAttempts, 1);
     const paused = (await restarted.getQueue()).captures.find(({ id }) => id === item.id);
     assert.equal(paused?.state, "error");
-    assert.match(paused?.detail ?? "", /Automatic retries paused/);
+    assert.match(paused?.detail ?? "", /Queued for automatic retry/);
+    assert.ok(paused?.nextRetryAt);
     assert.equal((await restarted.inbox.listPendingCaptures()).length, 1);
     assert.equal((await restarted.inbox.listPendingConflicts()).length, 2);
     await restarted.runPollCycle(true);
@@ -617,6 +624,112 @@ it("pauses failed inbox captures and duplicate merge attempts across worker rest
     assert.equal(adapter.mergeAttempts, 2);
   } finally {
     await fs.rm(vaultPath, { recursive: true, force: true });
+  }
+});
+
+it("persists failed direct voice captures to inbox so restarts, backoff retries, and other workers recover them", async () => {
+  const vaultA = await fs.mkdtemp(path.join(os.tmpdir(), "obs-companion-direct-a-"));
+  const vaultB = await fs.mkdtemp(path.join(os.tmpdir(), "obs-companion-direct-b-"));
+  const sharedDrive = new MemoryStorage();
+  const audioBytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4]);
+
+  try {
+    // Worker A (e.g. tablet) is out of tokens during direct /capture
+    const configA = createDefaultConfig({ vaultPath: vaultA, deviceId: "worker-a" });
+    const adapterA = new MockAgentAdapter("antigravity", true);
+    adapterA.nextSecretaryOutcome = { status: "error", message: "Out of tokens / quota exceeded" };
+    const runtimeA = new WorkerRuntime({
+      config: configA,
+      registry: new AgentRegistry(configA, { antigravity: adapterA }),
+      storage: sharedDrive,
+      retryBackoffMs: [30],
+      log: () => {},
+    });
+
+    const outcome = await runtimeA.runDirectCapture({
+      id: "cap-voice-oom",
+      createdAt: "2026-12-18T15:44:00.000Z",
+      source: "voice",
+      deviceId: "tablet",
+      retainAudio: true,
+      deferCommentary: false,
+      audio: {
+        fileName: "Voice recording.webm",
+        mimeType: "audio/webm",
+        base64: bytesToBase64(audioBytes),
+      },
+    });
+    assert.equal(outcome.status, "error");
+
+    // 1. Capture + audio are durably persisted in Worker A's inbox and survive restart in GET /queue
+    const restartedA = new WorkerRuntime({
+      config: configA,
+      registry: new AgentRegistry(configA, { antigravity: adapterA }),
+      storage: sharedDrive,
+      retryBackoffMs: [30],
+      log: () => {},
+    });
+    const pendingA = await restartedA.inbox.listPendingCaptures();
+    assert.equal(pendingA.length, 1);
+    assert.equal(pendingA[0].item.id, "cap-voice-oom");
+    assert.ok(pendingA[0].item.audioVaultPath);
+    const queuedEntry = (await restartedA.getQueue()).captures.find((c) => c.id === "cap-voice-oom");
+    assert.equal(queuedEntry?.state, "error");
+    assert.ok(queuedEntry?.nextRetryAt);
+
+    // 2. Worker B (e.g. PC with fresh tokens) pulls the queued voice note from Drive and processes it!
+    const configB = createDefaultConfig({ vaultPath: vaultB, deviceId: "worker-b" });
+    const adapterB = new MockAgentAdapter("antigravity", true);
+    const runtimeB = new WorkerRuntime({
+      config: configB,
+      registry: new AgentRegistry(configB, { antigravity: adapterB }),
+      storage: sharedDrive,
+      log: () => {},
+    });
+    const cycleB = await runtimeB.runPollCycle();
+    assert.deepEqual(cycleB.processedInbox, ["cap-voice-oom"]);
+    assert.equal((await runtimeB.inbox.listPendingCaptures()).length, 0);
+    assert.ok(await runtimeB.vaultFs.exists("Ideas/Test.md"));
+
+    // 3. Test automatic backoff retry on the SAME worker when no other worker ran
+    const vaultC = await fs.mkdtemp(path.join(os.tmpdir(), "obs-companion-backoff-"));
+    try {
+      const configC = createDefaultConfig({ vaultPath: vaultC, deviceId: "worker-c" });
+      const adapterC = new MockAgentAdapter("antigravity", true);
+      adapterC.nextSecretaryOutcome = { status: "error", message: "Out of tokens" };
+      const runtimeC = new WorkerRuntime({
+        config: configC,
+        registry: new AgentRegistry(configC, { antigravity: adapterC }),
+        retryBackoffMs: [25],
+        log: () => {},
+      });
+      await runtimeC.runDirectCapture({
+        id: "cap-backoff-1",
+        createdAt: new Date().toISOString(),
+        source: "text",
+        text: "Retry me after backoff",
+        deviceId: "pc",
+        deferCommentary: false,
+      });
+      // Wait for the 25ms backoff window to elapse, then restore tokens
+      await new Promise((r) => setTimeout(r, 40));
+      adapterC.nextSecretaryOutcome = {
+        status: "done",
+        summary: "Recovered note",
+        createdFiles: [],
+        modifiedFiles: [],
+        noteDrafts: [{ path: "Ideas/Recovered.md", mode: "create", markdown: "# Recovered\n\nRecovered after quota reset." }],
+      };
+      const cycleC = await runtimeC.runPollCycle();
+      assert.deepEqual(cycleC.processedInbox, ["cap-backoff-1"]);
+      assert.ok(await runtimeC.vaultFs.exists("Ideas/Recovered.md"));
+      assert.equal((await runtimeC.inbox.listPendingCaptures()).length, 0);
+    } finally {
+      await fs.rm(vaultC, { recursive: true, force: true });
+    }
+  } finally {
+    await fs.rm(vaultA, { recursive: true, force: true });
+    await fs.rm(vaultB, { recursive: true, force: true });
   }
 });
 

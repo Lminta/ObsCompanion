@@ -373,6 +373,18 @@ export default class ObsCompanionPlugin extends Plugin {
       panel,
       capabilities,
       loadQueue: () => this.getQueueSnapshot(),
+      onRetryFailed: async () => {
+        const result = await this.bridge.retryBackgroundJobs();
+        const done = result.processedInbox.length + result.resolvedConflicts.length;
+        new Notice(
+          done
+            ? `Retried paused jobs: ${done} completed, ${result.errors.length} failed.`
+            : result.errors.length
+              ? `Retry failed: ${result.errors[0]}`
+              : "No paused worker jobs to retry.",
+          5000,
+        );
+      },
       onSubmit: async (payload) => {
         const health = await this.bridge.checkHealth();
         if (payload.file && health && !health.fileCapture) throw new Error("Update the local worker to capture files.");
@@ -541,6 +553,14 @@ export default class ObsCompanionPlugin extends Plugin {
               });
             },
           }).open();
+          return;
+        }
+
+        // If the worker returned an HTTP 5xx error (e.g. crashed before persisting to inbox),
+        // fall back to the local Drive-synced inbox so the capture is never lost.
+        if (!outcome.permanent && /^Worker HTTP 5\d\d:/.test(outcome.message)) {
+          this.submittedCaptures.delete(id);
+          await this.enqueueToOfflineInbox(id, payload);
           return;
         }
 

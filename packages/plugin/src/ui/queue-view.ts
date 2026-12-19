@@ -46,6 +46,7 @@ export class CaptureQueue {
     private readonly element: HTMLElement,
     private readonly load: () => Promise<QueueSnapshot>,
     private readonly updateSummary: (activeCount: number, snapshot: QueueSnapshot) => void,
+    private readonly onRetryFailed?: () => Promise<void>,
   ) {}
 
   start(): void {
@@ -89,6 +90,26 @@ export class CaptureQueue {
 
     if (syncing) element.createDiv({ text: "Syncing with Google Drive…", cls: "obs-companion-queue-status" });
     if (warning) element.createDiv({ text: warning, cls: "obs-companion-queue-status" });
+    const failedCount = captures.filter(({ state }) => state === "error" || state === "timed_out").length;
+    if (failedCount > 0 && this.onRetryFailed) {
+      const retryRow = element.createDiv({ cls: "obs-companion-queue-actions" });
+      const retryBtn = retryRow.createEl("button", {
+        text: `Retry failed (${failedCount})`,
+        attr: { type: "button" },
+      });
+      retryBtn.addEventListener("click", async () => {
+        retryBtn.disabled = true;
+        retryBtn.setText("Retrying…");
+        try {
+          await this.onRetryFailed?.();
+          this.snapshotKey = "";
+          await this.refresh();
+        } finally {
+          retryBtn.disabled = false;
+          retryBtn.setText(`Retry failed (${failedCount})`);
+        }
+      });
+    }
     if (!captures.length && !localCaptures.length) {
       const empty = element.createDiv({ cls: "obs-companion-queue-empty" });
       setIcon(empty.createSpan({ cls: "obs-companion-empty-icon" }), "inbox");
@@ -119,6 +140,12 @@ export class CaptureQueue {
       const metadata = [capture.agent, timestamp].filter(Boolean).join(" · ");
       row.createDiv({ text: metadata, cls: "obs-companion-queue-status" });
       if (capture.detail) row.createDiv({ text: capture.detail, cls: "obs-companion-queue-detail" });
+      if (capture.nextRetryAt && (capture.state === "error" || capture.state === "timed_out")) {
+        row.createDiv({
+          text: `Next auto-retry · ${new Date(capture.nextRetryAt).toLocaleTimeString()}`,
+          cls: "obs-companion-queue-status",
+        });
+      }
       const { uploadMs, queueMs, agentMs } = capture.timings ?? {};
       const timings = [
         uploadMs === undefined ? undefined : `Upload ${formatDuration(uploadMs)}`,

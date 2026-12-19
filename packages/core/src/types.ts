@@ -92,6 +92,8 @@ export type AgentOutcome =
       status: "error";
       message: string;
       timedOut?: boolean;
+      /** True for permanent client/validation errors that should not be queued for retry. */
+      permanent?: boolean;
     };
 
 export interface CaptureActivity {
@@ -102,6 +104,8 @@ export interface CaptureActivity {
   state: "queued" | "processing" | "done" | "needs_clarification" | "error" | "timed_out";
   startedAt?: string;
   detail?: string;
+  attemptCount?: number;
+  nextRetryAt?: string;
   timings?: {
     uploadMs?: number;
     queueMs?: number;

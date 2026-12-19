@@ -47,6 +47,7 @@ export class AgentAttempts {
     const relative = this.path(key);
     const path = await this.vault.resolveSafePath(relative);
     const temporary = await this.vault.resolveSafePath(`${relative}.tmp`);
+    await this.vault.ensureDir(AGENT_ATTEMPTS_DIR);
     await fs.writeFile(temporary, JSON.stringify(outcome), { mode: 0o600 });
     await fs.rename(temporary, path);
   }
